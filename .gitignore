@@ -1,0 +1,4 @@
+docs/report/build/
+__pycache__/
+.venv/
+.env
