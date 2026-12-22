@@ -1,8 +1,11 @@
 # Short names for the long Docker commands. Type "make" to list them.
 APP := docker compose run --rm app
+# The container cannot see which program on the laptop uses a port, so scripts/port_programs.sh looks first.
+ARMS = if programs=$$(sh scripts/port_programs.sh); then set -- -e "RP_PORT_PROGRAMS=$$programs"; fi; \
+	docker compose run --rm "$$@" app
 
 .DEFAULT_GOAL := help
-.PHONY: help setup build prices status balance devices assign doctor test
+.PHONY: help setup build prices status balance devices assign doctor calibrate teleop test
 
 help: ## List these commands
 	@awk -F ':.*## ' '/^[a-z]+:.*## / {printf "  make %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -32,10 +35,15 @@ assign: ## Save which arm is plugged in: make assign ROLE=leader (or follower)
 	@test -n "$(ROLE)" || { echo "Add the role, for example: make assign ROLE=leader"; exit 1; }
 	@$(APP) rp devices --assign $(ROLE)
 
-# The container cannot see which program on the laptop uses a port, so scripts/port_programs.sh looks first.
 doctor: ## Find where the connection to an arm breaks: make doctor (or add ARM=follower)
-	@if programs=$$(sh scripts/port_programs.sh); then set -- -e "RP_PORT_PROGRAMS=$$programs"; fi; \
-	docker compose run --rm "$$@" app rp doctor $(if $(ARM),--arm $(ARM)) || true
+	@$(ARMS) rp doctor $(if $(ARM),--arm $(ARM)) || true
+
+calibrate: ## Record the ruler of one arm: make calibrate ROLE=leader (or follower)
+	@test -n "$(ROLE)" || { echo "Add the role, for example: make calibrate ROLE=leader"; exit 1; }
+	@$(ARMS) rp calibrate $(ROLE) || true
+
+teleop: ## The follower copies the leader: make teleop SECONDS=10
+	@$(ARMS) rp teleop $(if $(SECONDS),--seconds $(SECONDS)) || true
 
 test: ## Run the automatic tests
 	$(APP) pytest -q tests -p no:cacheprovider

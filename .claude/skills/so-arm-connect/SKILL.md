@@ -14,7 +14,7 @@ Walk the **connection chain** in order and stop at the first link that fails. Ea
 | Arm adapters | 2x WCH CH343, USB id `1a86:55d3`, driver `cdc_acm` -> `/dev/ttyACM*` |
 | Adapter serials | leader `5876042951`, follower `5B14033769` (assigned 2026-12-22, saved in `profiles/so100-fc.yaml`; check with `make devices`) |
 | Stable path | `/dev/serial/by-id/usb-1a86_USB_Single_Serial_<serial>-if00` |
-| Calibration | id `so100-fc` for both arms: `~/.cache/huggingface/lerobot/calibration/robots/so_follower/so100-fc.json`, `.../teleoperators/so_leader/so100-fc.json`. If missing, copy the existing `*_follower.json` / `*_leader.json` there with `cp -n` (slice 3) |
+| Calibration | id `so100-fc` for both arms: `~/.cache/huggingface/lerobot/calibration/robots/so_follower/so100-fc.json`, `.../teleoperators/so_leader/so100-fc.json`. Both recorded 2026-12-22 with `make calibrate`. Do not use the older `magnus_*.json` files: the motors no longer hold those numbers |
 | LeRobot | 0.7.0 in the project container (target); conda env `lerobot` holds an unreleased 0.5.2 snapshot, usable until the container exists |
 | Exterior camera | The user's Android phone: DroidCam over USB into `v4l2loopback`, always `/dev/video20`. Not tested yet (slice 5). Never print or commit the phone's serial; it stays in `.env` as `ANDROID_SERIAL` |
 | Spare camera | Integrated webcam `0c45:671b`, use `fourcc=MJPG` (all USB devices share one USB 2.0 bus) |
@@ -28,7 +28,7 @@ Walk the **connection chain** in order and stop at the first link that fails. Ea
 4. **Name** — always pass the `/dev/serial/by-id/...` path. `ttyACM<n>` numbers follow plug order and go stale.
 5. **Port busy** — `fuser /dev/ttyACM*` must be empty. LeLab, phosphobot, or a crashed lerobot process can hold it.
 6. **Motors** — the bus answers on all 6 IDs (1-6) at 1 Mbps; a partial answer means a loose daisy-chain cable or low supply voltage.
-7. **Calibration** — the file `<calibration root>/<robot name>/<id>.json` exists. Robot name is `so_follower` / `so_leader` for both SO-100 and SO-101 types; pass `--robot.id=so100-fc`, `--teleop.id=so100-fc`.
+7. **Calibration** — `make doctor` compares the motors with the file `<calibration root>/<robot name>/<id>.json`; fix with `make calibrate ROLE=<role>`. A match does not prove that every joint reached both ends: 0 degrees is halfway between them, so a missed end gives a constant offset. Compare the ranges of both arms. Robot name is `so_follower` / `so_leader` for both SO-100 and SO-101 types; pass `--robot.id=so100-fc`, `--teleop.id=so100-fc`.
 8. **Version** — run lerobot from the project container. Inside it, "Operation not permitted" on a device means a missing `device_cgroup_rules` entry (166 serial, 81 video).
 
 Done when every link reports pass with its evidence, or the first failing link is named with its fix.
@@ -48,7 +48,6 @@ droidcam-cli -dev=/dev/video20 -size=640x480 adb 4747
 ## Teleop check command
 
 ```bash
-conda run -n lerobot lerobot-teleoperate \
-  --robot.type=so100_follower --robot.port=/dev/serial/by-id/<follower> --robot.id=so100-fc \
-  --teleop.type=so100_leader  --teleop.port=/dev/serial/by-id/<leader>  --teleop.id=so100-fc
+make teleop SECONDS=10
 ```
+The user runs it, with a hand at the power switch: it moves the follower, which drops at the end.

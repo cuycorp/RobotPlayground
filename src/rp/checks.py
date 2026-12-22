@@ -8,6 +8,7 @@ from datetime import date
 from pathlib import Path
 
 from rp import budget
+from rp.calibration import Ruler
 from rp.motors import Answer
 from rp.profile import Role
 from rp.registry import LocatedArm, SerialDevice
@@ -146,8 +147,24 @@ def motors(answers: list[Answer]) -> Check:
     return Check(name, "green", "6 of 6 answer", evidence)
 
 
-def calibration() -> Check:
-    return Check("Calibration", "grey", "Not checked yet", "this check comes with slice 3")
+def calibration_not_checked() -> Check:
+    return Check("Calibration", "grey", "Not checked yet", "make doctor compares it")
+
+
+def calibration(role: Role, held: Ruler, own: Ruler | None, other: Ruler | None, file: Path) -> Check:
+    """Do the motors hold the numbers of this arm's file, or those of the other arm?"""
+    step = f"make calibrate ROLE={role}"
+    # The other arm comes first: if both files are the same, one of them is wrong and nothing may move.
+    if held == other:
+        return Check("Calibration", "red", "Belongs to the other arm", f"the motors hold the numbers of the {role.other}'s file",
+                     "Check the motor cables, then the roles (make devices). If LeRobot offers a calibration file, do not press ENTER")
+    if own is None:
+        return Check("Calibration", "yellow", "Calibrate now", f"there is no file {file}", step)
+    if held != own:
+        different = [name for name in held if held[name] != own.get(name)]
+        return Check("Calibration", "yellow", "Calibrate now",
+                     f"the motors and the file have different numbers for: {', '.join(different)}", step)
+    return Check("Calibration", "green", "Matches", f"the motors hold the same numbers as {file}")
 
 
 def _seen(adapter: SerialDevice) -> str:

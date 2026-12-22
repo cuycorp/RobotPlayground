@@ -10,7 +10,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from rp import budget, checks, doctor as chain, profile, registry
+from rp import budget, calibration, checks, doctor as chain, profile, registry, session
 from rp.checks import Check
 from rp.profile import Role
 
@@ -102,7 +102,7 @@ def devices(assign: Role | None = typer.Option(None, help="Save the plugged-in a
     boards = []
     for role, arm in arms.items():
         boards.append(checks.board(arm))
-        show(f"{role.capitalize()}, {ABOUT[role]}", arm.adapter, [boards[-1], checks.motors_not_checked(), checks.calibration()])
+        show(f"{role.capitalize()}, {ABOUT[role]}", arm.adapter, [boards[-1], checks.motors_not_checked(), checks.calibration_not_checked()])
     free_roles = [role for role, arm in arms.items() if not arm.usb_serial]
     for adapter in registry.without_role(robot, plugged):
         show("Adapter without a role", adapter, [checks.board_without_role(adapter, free_roles)])
@@ -115,17 +115,92 @@ def devices(assign: Role | None = typer.Option(None, help="Save the plugged-in a
 def doctor(arm: Role | None = typer.Option(None, help="Check only this arm")) -> None:
     """Find where the connection to an arm breaks. Reads only; nothing moves."""
     robot = load_robot()
-    arms, on_usb = registry.locate(robot, registry.adapters()), registry.adapters_on_usb()
-    programs = os.environ.get("RP_PORT_PROGRAMS")  # make doctor fills it: the container cannot see the laptop's programs
     out.print(f"\n[bold]{robot.name}[/bold]")
     failed = False
-    for role in [arm] if arm else list(Role):
-        results = chain.examine(arms[role], on_usb, programs)
+    for role, results in examine(robot, [arm] if arm else list(Role)).items():
         show(f"{role.capitalize()}, {ABOUT[role]}", None, results)
         failed = failed or any(c.colour == "red" for c in results)
     out.print()
     if failed:
         raise typer.Exit(1)
+
+
+@app.command()
+def teleop(seconds: float = typer.Option(60, min=0.1, help="Stop by itself after this time")) -> None:
+    """The follower copies the leader. Starts only if every check of both arms is green."""
+    robot = load_robot()
+    out.print(f"\n[bold]{robot.name}[/bold]")
+    limit = robot.arms.follower.max_step_degrees
+    if limit is None:
+        out.print(f"\n[yellow]{ICON['yellow']} Not started: choose a step limit[/]", highlight=False)
+        out.print(f"Next step: set max_step_degrees of the follower in profiles/{robot_name()}.yaml", highlight=False)
+        raise typer.Exit(1)
+    refuse_unless_green(examine(robot, list(Role)))
+    out.print(f"\n[green]{ICON['green']} All checks passed for both arms[/]", highlight=False)
+
+    leader, follower = session.build(robot, registry.locate(robot, registry.adapters()), calibration.files(robot))
+    out.print(f"The follower copies the leader for {seconds:g} seconds. Step limit: {limit:g} degrees. To stop earlier: Ctrl-C", highlight=False)
+    out.print("At the end the follower goes limp and drops, so finish in a resting pose.")
+    try:
+        report = session.teleoperate(leader, follower, seconds)
+    except (OSError, RuntimeError) as error:
+        connection_lost(error)
+    out.print(f"\n[green]{ICON['green']} Stopped.[/] Both arms are limp now.", highlight=False)
+    out.print(f"{report.steps} steps in {report.seconds:.1f} seconds ({report.steps / report.seconds:.0f} per second), "
+              f"{report.limited} of them limited to {limit:g} degrees", highlight=False)
+
+
+@app.command()
+def calibrate(role: Role) -> None:
+    """Record the ruler of one arm: hold it in the middle, then move each joint to both ends."""
+    robot = load_robot()
+    out.print(f"\n[bold]{robot.name}[/bold]")
+    results = examine(robot, [role])[role]
+    refuse_unless_green({role: results[:-1]})  # the last check is the calibration itself
+
+    files = calibration.files(robot)
+    arm = session.build_one(robot, registry.locate(robot, registry.adapters())[role], files)
+    out.print(f"\nCalibrating the {role}. The arm goes limp: hold it. Nothing moves by itself.", highlight=False)
+    try:
+        session.calibrate(arm, files[role])
+    except KeyboardInterrupt:
+        not_calibrated(role, "you stopped it")
+    except ValueError as error:  # LeRobot: a joint was not moved
+        not_calibrated(role, str(error))
+    except (OSError, RuntimeError) as error:
+        connection_lost(error)
+    out.print(f"\n[green]{ICON['green']} Saved:[/] {files[role]}", soft_wrap=True, highlight=False)
+    out.print("Next step: make doctor", highlight=False)
+
+
+def refuse_unless_green(results: dict[Role, list[Check]]) -> None:
+    stopped = {role: layers for role, layers in results.items() if any(c.colour != "green" for c in layers)}
+    if not stopped:
+        return
+    for role, layers in stopped.items():
+        show(f"{role.capitalize()}, {ABOUT[role]}", None, layers)
+    out.print(f"\n[red]{ICON['red']} Not started.[/] Nothing moved. Follow the next step above, then try again.", highlight=False)
+    raise typer.Exit(1)
+
+
+def connection_lost(error: Exception) -> NoReturn:
+    out.print(f"\n[red]{ICON['red']} Connection lost[/]", highlight=False)
+    out.print(str(error).strip() or type(error).__name__, markup=False, highlight=False)
+    out.print("Next step: if an arm still holds its pose, support it and switch off its power. Then: make doctor", highlight=False)
+    raise typer.Exit(1)
+
+
+def not_calibrated(role: Role, reason: str) -> NoReturn:
+    out.print(f"\n[yellow]{ICON['yellow']} Not finished:[/] {reason}", highlight=False)
+    out.print(f"The motors may hold half of a new calibration. Next step: make calibrate ROLE={role}", highlight=False)
+    raise typer.Exit(1)
+
+
+def examine(robot: profile.Profile, roles: list[Role]) -> dict[Role, list[Check]]:
+    arms, on_usb = registry.locate(robot, registry.adapters()), registry.adapters_on_usb()
+    programs = os.environ.get("RP_PORT_PROGRAMS")  # make fills it: the container cannot see the laptop's programs
+    files = calibration.files(robot)
+    return {role: chain.examine(arms[role], on_usb, programs, files) for role in roles}
 
 
 def save_role(role: Role, robot: profile.Profile, plugged: list[registry.SerialDevice]) -> None:

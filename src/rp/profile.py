@@ -12,6 +12,10 @@ class Role(StrEnum):
     leader = "leader"
     follower = "follower"
 
+    @property
+    def other(self) -> Role:
+        return Role.follower if self is Role.leader else Role.leader
+
 
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")  # a typo in the file is an error, not silently ignored
@@ -23,9 +27,13 @@ class Arm(Strict):
     calibration: str
 
 
+class Follower(Arm):
+    max_step_degrees: PositiveFloat | None = None  # the gripper counts in percent of its range, not degrees
+
+
 class Arms(Strict):
     leader: Arm
-    follower: Arm
+    follower: Follower
 
     def of(self, role: Role) -> Arm:
         return getattr(self, role)

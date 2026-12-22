@@ -37,12 +37,14 @@ Local training is a smoke test only (`--steps=10`).
 
 ## Commands
 
-The `Makefile` holds short names for these: `make` lists them (`setup`, `build`, `prices`, `status`, `balance USD=50`, `devices`, `assign ROLE=leader`, `doctor`, `test`). Add a target when a slice adds a command, and show the short name to the user.
+The `Makefile` holds short names for these: `make` lists them (`setup`, `build`, `prices`, `status`, `balance USD=50`, `devices`, `assign ROLE=leader`, `doctor`, `calibrate ROLE=leader`, `teleop SECONDS=10`, `test`). Add a target when a slice adds a command, and show the short name to the user.
 
 - `docker compose run --rm gpu`: read GPU prices into `state/gpu.json` (the two containers share only `state/`, which is gitignored).
 - `docker compose run --rm app rp status`: credits, expected cost, missing keys. `... rp balance <dollars>` saves the balance.
 - `docker compose run --rm app rp devices`: the leader and follower, found or not, with their port. `... rp devices --assign leader|follower` saves which adapter has that role in the profile, once per arm.
-- `make doctor` (`ARM=follower` for one arm): checks 1 to 6 of the connection chain, from the cable to the motors. It only reads. Use `make`, not `rp doctor` directly: the container cannot see which laptop program uses a port, so the Makefile looks first and passes `RP_PORT_PROGRAMS`.
+- `make doctor` (`ARM=follower` for one arm): checks 1 to 7 of the connection chain, from the cable to the calibration. It only reads. Use `make`, not `rp doctor` directly: the container cannot see which laptop program uses a port, so the Makefile looks first and passes `RP_PORT_PROGRAMS`.
+- `make calibrate ROLE=leader|follower`: records the ruler of one arm through LeRobot, torque off. The previous file stays as `<name>.<date>.old`. Do not calibrate in the middle of recording a dataset.
+- `make teleop SECONDS=10` (60 without a value): the follower copies the leader. It moves the arm, so the user runs it, not the agent. It starts only if all 7 checks are green for both arms and `max_step_degrees` is set in the profile. At the end the follower goes limp and drops.
 - `docker compose run --rm app pytest -q tests -p no:cacheprovider`: tests. `src/` is mounted, so only dependency changes need `docker compose build`.
 - Provider, GPU and CPU count live only in `gpu/train.yaml`. Costs include `TAX_PERCENT` from `.env`.
 

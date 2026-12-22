@@ -1,19 +1,27 @@
 """rp doctor, tested as a user types it. Only the hardware is made up: USB, the port and the motors."""
 import errno
+import json
 
 import pytest
 from test_devices import FOLLOWER, LEADER, PROFILE, adapter, block
 from typer.testing import CliRunner
 
-from rp import cli, motors, registry
+from rp import calibration, cli, motors, registry
 from rp.motors import Answer
 
 NAMES = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"]
+# The follower's file on 2026-12-22, and the leader's: homing offset, lowest and highest number of each joint.
+FOLLOWER_RULER = dict(zip(NAMES, [(133, 769, 3032), (-55, 915, 3301), (-770, 814, 3079), (-223, 742, 3288), (-368, 0, 4095), (-701, 1996, 3506)]))
+LEADER_RULER = dict(zip(NAMES, [(-448, 721, 3085), (-1943, 779, 3251), (-21, 995, 3200), (610, 614, 3039), (-574, 0, 4095), (997, 1970, 3076)]))
+FILES = {LEADER: "teleoperators/so_leader/so100-fc.json", FOLLOWER: "robots/so_follower/so100-fc.json"}
 
 
 class Bench:
-    def __init__(self, file):
-        self.file = file
+    def __init__(self, file, rulers):
+        self.file, self.rulers = file, rulers
+        self.held = {LEADER: LEADER_RULER, FOLLOWER: FOLLOWER_RULER}  # what the motors hold
+        for serial, ruler in self.held.items():
+            self.save_file(serial, ruler)
         self.plugged = [adapter(LEADER), adapter(FOLLOWER, "/dev/ttyACM1")]
         self.usb = [LEADER, FOLLOWER]
         self.open_errors = {}  # tty -> errno
@@ -27,8 +35,18 @@ class Bench:
         serial = next(s for s in self.silent if s in port)
         return [Answer(i, name, None if i in self.silent[serial] else self.odd_volts.get(i, self.volts)) for i, name in enumerate(NAMES, 1)]
 
-    def run(self, *args):
-        return CliRunner().invoke(cli.app, ["doctor", *args])
+    def save_file(self, serial, ruler):
+        """The same layout as a file written by LeRobot 0.7.0."""
+        path = self.rulers / FILES[serial]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({name: {"id": i, "drive_mode": 0, "homing_offset": offset, "range_min": low, "range_max": high}
+                                    for i, (name, (offset, low, high)) in enumerate(ruler.items(), 1)}))
+
+    def read_calibration(self, port):
+        return self.held[next(s for s in self.held if s in port)]
+
+    def run(self, *args, command="doctor"):
+        return CliRunner().invoke(cli.app, [command, *args])
 
 
 @pytest.fixture
@@ -37,7 +55,7 @@ def bench(tmp_path, monkeypatch):
     file.parent.mkdir()
     file.write_text(PROFILE.replace("usb_serial: null", f'usb_serial: "{LEADER}"', 1)
                            .replace("usb_serial: null", f'usb_serial: "{FOLLOWER}"', 1))
-    bench = Bench(file)
+    bench = Bench(file, tmp_path / "calibration")
     monkeypatch.setattr(cli, "ROOT", tmp_path)
     monkeypatch.setenv("RP_ROBOT", "so100-fc")
     monkeypatch.setenv("RP_PORT_PROGRAMS", "")  # the laptop was searched: no program uses a port
@@ -45,6 +63,8 @@ def bench(tmp_path, monkeypatch):
     monkeypatch.setattr(registry, "adapters_on_usb", lambda: bench.usb)
     monkeypatch.setattr(motors, "open_error", lambda tty: bench.open_errors.get(tty))
     monkeypatch.setattr(motors, "read", bench.read)
+    monkeypatch.setattr(motors, "read_calibration", bench.read_calibration)
+    monkeypatch.setattr(calibration, "root", lambda: bench.rulers)
     return bench
 
 
@@ -191,3 +211,55 @@ def test_one_motor_with_a_strange_voltage_is_enough_for_a_warning(bench, volts):
     text = block(result.output, "Follower")
     assert result.exit_code == 0
     assert "✋ Check the voltage" in text and f"wrist_flex {volts} V" in text and "4.5 to 6.0 V" in text
+
+
+# Calibration: do the motors hold the numbers of this arm's file?
+
+def test_motors_that_hold_their_own_file_match(bench):
+    result = bench.run()
+    assert result.exit_code == 0
+    for title in ("Leader", "Follower"):
+        assert "✔ Matches" in line(block(result.output, title), "Calibration")
+
+
+def test_an_arm_with_the_ruler_of_the_other_arm_is_stopped(bench):
+    bench.held[FOLLOWER] = LEADER_RULER
+    result = bench.run()
+    text = block(result.output, "Follower")
+    assert result.exit_code == 1
+    assert "✘ Belongs to the other arm" in line(text, "Calibration") and "ENTER" in text
+    assert "✔ Matches" in block(result.output, "Leader")
+
+
+def test_the_same_file_for_both_arms_is_never_a_match(bench):
+    bench.held[FOLLOWER] = LEADER_RULER
+    bench.save_file(FOLLOWER, LEADER_RULER)
+    result = bench.run()
+    assert result.exit_code == 1 and "✔ Matches" not in result.output
+
+
+def test_motors_that_match_neither_file_need_a_calibration(bench):
+    bench.held[FOLLOWER] = FOLLOWER_RULER | {"elbow_flex": (-840, 879, 3156)}
+    result = bench.run()
+    text = block(result.output, "Follower")
+    assert result.exit_code == 0
+    row = line(text, "Calibration")
+    assert "✋ Calibrate now" in row and "elbow_flex" in row and "wrist_flex" not in row
+    assert "make calibrate ROLE=follower" in text
+
+
+def test_an_arm_without_a_file_needs_a_calibration(bench):
+    (bench.rulers / FILES[LEADER]).unlink()
+    text = block(bench.run().output, "Leader")
+    assert "✋ Calibrate now" in text and FILES[LEADER] in text and "make calibrate ROLE=leader" in text
+
+
+def test_a_damaged_file_is_explained(bench):
+    (bench.rulers / FILES[LEADER]).write_text("{")
+    result = bench.run()
+    assert "✋ Calibrate now" in block(result.output, "Leader") and "cannot be read" in result.output
+
+
+def test_calibration_waits_until_the_motors_answer(bench):
+    bench.silent[FOLLOWER] = {3}
+    assert "○ Waiting" in line(block(bench.run().output, "Follower"), "Calibration")

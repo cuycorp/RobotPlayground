@@ -20,6 +20,10 @@ _Avoid_: Type, side
 The ruler that turns the raw numbers of an **Arm**'s motors into joint angles. It is kept in the motors and in a file, and is not a position to return to.
 _Avoid_: Home position, reset
 
+**Step limit**:
+How far ahead of the follower its next goal may be, measured from where it is now. It limits speed and force, not the final pose.
+_Avoid_: Speed limit, safety limit
+
 ## Training
 
 **Training run**:

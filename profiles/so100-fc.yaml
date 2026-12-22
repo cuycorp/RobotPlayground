@@ -8,6 +8,7 @@ arms:
     type: so100_follower
     usb_serial: "5B14033769"                   # found in slice 1
     calibration: so100-fc
+    max_step_degrees: 10               # step limit: how far ahead of the arm its next goal may be
 cameras:
   exterior: { source: phone, device: /dev/video20, width: 640, height: 480, fps: 30 }
   wrist: null                          # empty place, ready for later

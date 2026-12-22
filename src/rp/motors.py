@@ -2,7 +2,15 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from rp.calibration import Ruler
+
+if TYPE_CHECKING:
+    from lerobot.motors import SerialMotorsBus
 
 # Motor numbers 1 to 6, from the base to the gripper, with LeRobot's names.
 NAMES = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper")
@@ -27,13 +35,25 @@ def open_error(tty: str) -> int | None:
 
 def read(port: str) -> list[Answer]:
     """Ask all six motors for their voltage. Raises ConnectionError if the port cannot be opened."""
+    with _open(port) as bus:
+        return [Answer(i, name, _volts(bus, name)) for i, name in enumerate(NAMES, 1)]
+
+
+def read_calibration(port: str) -> Ruler:
+    """The numbers the motors hold now. Raises ConnectionError or RuntimeError if a motor does not answer."""
+    with _open(port) as bus:
+        return {name: (c.homing_offset, c.range_min, c.range_max) for name, c in bus.read_calibration().items()}
+
+
+@contextmanager
+def _open(port: str) -> Iterator[SerialMotorsBus]:
     from lerobot.motors import Motor, MotorNormMode, SerialMotorsBus  # slow to import
 
     bus = SerialMotorsBus(port, {name: Motor(i, MODEL, MotorNormMode.RANGE_M100_100) for i, name in enumerate(NAMES, 1)})
     # LeRobot's own check stops with an error if one motor is missing. We want to know which ones do answer.
     bus.connect(handshake=False)
     try:
-        return [Answer(i, name, _volts(bus, name)) for i, name in enumerate(NAMES, 1)]
+        yield bus
     finally:
         bus.disconnect(disable_torque=False)  # turning the torque off would be a write, and a raised arm would fall
 

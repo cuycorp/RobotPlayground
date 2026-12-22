@@ -5,18 +5,21 @@ import errno
 import os
 from collections.abc import Iterator
 from dataclasses import replace
+from pathlib import Path
 
-from rp import checks, motors, registry
+from rp import calibration, checks, motors, registry
 from rp.checks import Check
+from rp.profile import Role
 from rp.registry import LocatedArm
 
-LINKS = ("Cable and USB", "Driver", "Permission", "Identity", "Port free", "Motors and power")
+LINKS = ("Cable and USB", "Driver", "Permission", "Identity", "Port free", "Motors and power", "Calibration")
 
 
-def examine(arm: LocatedArm, on_usb: list[str], programs: str | None) -> list[Check]:
-    """One result per link. `programs`: who uses the ports on the laptop; None if nobody looked."""
+def examine(arm: LocatedArm, on_usb: list[str], programs: str | None, files: dict[Role, Path]) -> list[Check]:
+    """One result per link. `programs`: who uses the ports on the laptop; None if nobody looked.
+    `files`: the calibration file of each arm."""
     results = []
-    for check in _chain(arm, on_usb, programs):
+    for check in _chain(arm, on_usb, programs, files):
         results.append(check)
         if check.colour != "green":
             break
@@ -24,7 +27,7 @@ def examine(arm: LocatedArm, on_usb: list[str], programs: str | None) -> list[Ch
     return results + waiting
 
 
-def _chain(arm: LocatedArm, on_usb: list[str], programs: str | None) -> Iterator[Check]:
+def _chain(arm: LocatedArm, on_usb: list[str], programs: str | None, files: dict[Role, Path]) -> Iterator[Check]:
     """Lazy: a link is only tested when the one before it passed."""
     if not arm.usb_serial or (not arm.adapter and arm.usb_serial not in on_usb):
         yield replace(checks.board(arm), name=LINKS[0])
@@ -43,6 +46,7 @@ def _chain(arm: LocatedArm, on_usb: list[str], programs: str | None) -> Iterator
     yield _identity(arm)
     yield _port_free(adapter.tty, error, programs)
     yield _motors(adapter.port)
+    yield _calibration(arm.role, adapter.port, files)
 
 
 def _permission(tty: str, error: int | None) -> Check:
@@ -77,13 +81,25 @@ def _motors(port: str) -> Check:
     try:
         answers = motors.read(port)
     except OSError as error:  # ConnectionError is one too
-        return _connection_lost(str(error).strip() or type(error).__name__)
+        return _connection_lost(LINKS[5], str(error).strip() or type(error).__name__)
     # A lost cable and a silent motor give the same error, so look whether the port is still there.
     if any(a.volts is None for a in answers) and (error := motors.open_error(port)):
-        return _connection_lost(f"open {port}: {os.strerror(error)}")
+        return _connection_lost(LINKS[5], f"open {port}: {os.strerror(error)}")
     return checks.motors(answers)
 
 
-def _connection_lost(evidence: str) -> Check:
-    return Check(LINKS[5], "red", "Connection lost", evidence.splitlines()[0],
+def _calibration(role: Role, port: str, files: dict[Role, Path]) -> Check:
+    try:
+        held = motors.read_calibration(port)
+    except (OSError, RuntimeError) as error:
+        return _connection_lost(LINKS[6], str(error).strip() or type(error).__name__)
+    try:
+        own, other = calibration.load(files[role]), calibration.load(files[role.other])
+    except ValueError as error:
+        return Check(LINKS[6], "yellow", "Calibrate now", str(error), f"make calibrate ROLE={role}")
+    return checks.calibration(role, held, own, other, files[role])
+
+
+def _connection_lost(link: str, evidence: str) -> Check:
+    return Check(link, "red", "Connection lost", evidence.splitlines()[0],
                  "Check the USB cable, then run the check again")
