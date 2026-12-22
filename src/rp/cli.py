@@ -4,18 +4,44 @@ from __future__ import annotations
 import os
 from datetime import date
 from pathlib import Path
+from typing import NoReturn
 
 import typer
 from rich.console import Console
 from rich.table import Table
 
-from rp import budget, checks, profile
+from rp import budget, checks, profile, registry
+from rp.checks import Check
+from rp.profile import Role
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, help="RobotPlayground: connect, record, train and show so100-fc.")
 out = Console()
 ROOT = Path(os.environ.get("RP_ROOT", "/app"))
 STATE = ROOT / "state"
-ICON = {"green": "✔", "yellow": "✋", "red": "✘"}
+ICON = {"green": "✔", "yellow": "✋", "red": "✘", "grey": "○"}
+ABOUT = {Role.leader: "the arm you move by hand", Role.follower: "the arm that does the work"}
+
+
+def state(check: Check) -> str:
+    style = "dim" if check.colour == "grey" else check.colour
+    return f"[{style}]{ICON[check.colour]} {check.word}[/]"
+
+
+def load_robot() -> profile.Profile:
+    try:
+        return profile.load(ROOT / "profiles", robot_name())
+    except ValueError as error:
+        profile_problem(error)
+
+
+def profile_problem(error: ValueError) -> NoReturn:
+    out.print(f"[red]{ICON['red']} Problem in profiles/{robot_name()}.yaml[/]", highlight=False)
+    out.print(profile.explain(error), markup=False, highlight=False)
+    raise typer.Exit(1)
+
+
+def robot_name() -> str:
+    return os.environ.get("RP_ROBOT") or "so100-fc"
 
 
 def tax() -> float:
@@ -30,14 +56,14 @@ def main() -> None:
 @app.command()
 def status() -> None:
     """Credits, expected cost and missing keys."""
-    robot = profile.load(ROOT / "profiles", os.environ.get("RP_ROBOT") or "so100-fc")
+    robot = load_robot()
     out.print(f"\n[bold]{robot.name}[/bold]   Task: {robot.task.instruction}\n")
 
     results = [checks.lerobot(), checks.hugging_face(), checks.gpu_prices(STATE), checks.gpu_key(STATE),
                checks.credits(STATE, tax(), date.today()), checks.run_limit(STATE, tax(), robot.budget.max_run_usd)]
     table = Table("Part", "State", "Evidence", "Your next step", box=None, pad_edge=False, padding=(0, 3, 0, 0))
     for c in results:
-        table.add_row(c.name, f"[{c.colour}]{ICON[c.colour]} {c.word}[/]", c.evidence, c.next_step)
+        table.add_row(c.name, state(c), c.evidence, c.next_step)
     out.print(table)
 
     gpu = budget.load(STATE, budget.GPU_FILE)
@@ -60,3 +86,52 @@ def balance(dollars: float = typer.Argument(min=0, help="What the billing page o
     """Save your GPU credit balance."""
     budget.save_balance(STATE, dollars, date.today())
     out.print(f"Saved: ${dollars:.2f}, typed today.")
+
+
+@app.command()
+def devices(assign: Role | None = typer.Option(None, help="Save the plugged-in adapter as this arm")) -> None:
+    """Show the leader and the follower: found or not, and on which port."""
+    robot, plugged = load_robot(), registry.adapters()
+    if assign:
+        return save_role(assign, robot, plugged)
+    arms = registry.locate(robot, plugged)
+    out.print(f"\n[bold]{robot.name}[/bold]")
+    if not plugged:
+        out.print("\nNo adapter is plugged in. Connect the USB cable of an arm; if it stays empty, try another cable.")
+
+    boards = []
+    for role, arm in arms.items():
+        boards.append(checks.board(arm))
+        show(f"{role.capitalize()}, {ABOUT[role]}", arm.adapter, [boards[-1], checks.motors(), checks.calibration()])
+    free_roles = [role for role, arm in arms.items() if not arm.usb_serial]
+    for adapter in registry.without_role(robot, plugged):
+        show("Adapter without a role", adapter, [checks.board_without_role(adapter, free_roles)])
+    out.print()
+    if any(b.colour == "red" for b in boards):
+        raise typer.Exit(1)
+
+
+def save_role(role: Role, robot: profile.Profile, plugged: list[registry.SerialDevice]) -> None:
+    try:
+        adapter = registry.choose_adapter(role, robot, plugged)
+    except registry.AssignmentRefused as refused:
+        out.print(f"[red]{ICON['red']} Not saved:[/] {refused.problem}", highlight=False)
+        out.print(f"Next step: {refused.next_step}", highlight=False)
+        raise typer.Exit(1)
+    try:
+        profile.save_usb_serial(ROOT / "profiles", robot_name(), role, adapter.serial)
+    except ValueError as error:
+        profile_problem(error)
+    out.print(f"[green]{ICON['green']} Saved:[/] the {role} has the adapter with serial number {adapter.serial}", highlight=False)
+    out.print(f"In profiles/{robot_name()}.yaml. See both arms with: make devices", highlight=False)
+
+
+def show(title: str, adapter: registry.SerialDevice | None, layers: list[Check]) -> None:
+    """One arm, line by line. A table would cut the port path in a narrow terminal."""
+    out.print(f"\n[bold]{title}[/bold]")
+    for c in layers:
+        out.print(f"  {c.name:<12} {state(c)}  [dim]{c.evidence}[/]", soft_wrap=True, highlight=False)
+        if c.next_step:
+            out.print(f"  {'':<12} Next step: {c.next_step}", soft_wrap=True, highlight=False)
+    if adapter and adapter.port:
+        out.print(f"  {'Port':<12} {adapter.port}", soft_wrap=True, highlight=False)

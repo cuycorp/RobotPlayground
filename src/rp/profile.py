@@ -1,10 +1,16 @@
 """The profile file describes one robot. A wrong file stops here, before it reaches an arm."""
 from __future__ import annotations
 
+from enum import StrEnum
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, ConfigDict, PositiveFloat
+from pydantic import BaseModel, ConfigDict, PositiveFloat, ValidationError, model_validator
+
+
+class Role(StrEnum):
+    leader = "leader"
+    follower = "follower"
 
 
 class Strict(BaseModel):
@@ -20,6 +26,15 @@ class Arm(Strict):
 class Arms(Strict):
     leader: Arm
     follower: Arm
+
+    def of(self, role: Role) -> Arm:
+        return getattr(self, role)
+
+    @model_validator(mode="after")
+    def two_adapters(self) -> Arms:
+        if self.leader.usb_serial and self.leader.usb_serial == self.follower.usb_serial:
+            raise ValueError("leader and follower have the same adapter; set one usb_serial to null")
+        return self
 
 
 class Camera(Strict):
@@ -48,5 +63,39 @@ class Profile(Strict):
     budget: Budget = Budget()
 
 
+def explain(error: ValueError) -> str:
+    """The problem in one line per mistake, starting with the place in the file."""
+    if not isinstance(error, ValidationError):
+        return str(error)
+    lines = []
+    for e in error.errors():
+        place = ".".join(str(part) for part in e["loc"])
+        hint = "; put the number in quotes" if e["type"] == "string_type" and place.endswith("usb_serial") else ""
+        lines.append(f"{place}: {e['msg']}{hint}")
+    return "\n".join(lines)
+
+
 def load(folder: Path, name: str) -> Profile:
-    return Profile.model_validate(yaml.safe_load((folder / f"{name}.yaml").read_text()))
+    return _parse((folder / f"{name}.yaml").read_text())
+
+
+def save_usb_serial(folder: Path, name: str, role: Role, serial: str) -> None:
+    """Replace one value in the text of the file, so comments and layout stay as they are."""
+    path = folder / f"{name}.yaml"
+    text = path.read_text()
+    value = yaml.compose(text, Loader=yaml.SafeLoader)
+    for key in ("arms", role.value, "usb_serial"):
+        value = next((v for k, v in value.value if k.value == key), None)
+        if value is None:
+            raise ValueError(f"{path} has no line '{key}' for the {role}; add 'usb_serial: null'")
+    start, end = value.start_mark.index, value.end_mark.index
+    space = " " if text[start - 1] == ":" else ""  # "usb_serial:" with nothing after it
+    # Quotes matter: without them, a serial number made only of digits is read as a number.
+    text = f'{text[:start]}{space}"{serial}"{text[end:]}'
+    if _parse(text).arms.of(role).usb_serial != serial:
+        raise ValueError(f"{path} was not changed: the new text would not load correctly")
+    path.write_text(text)
+
+
+def _parse(text: str) -> Profile:
+    return Profile.model_validate(yaml.safe_load(text))

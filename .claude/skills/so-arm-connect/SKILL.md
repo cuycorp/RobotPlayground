@@ -12,7 +12,7 @@ Walk the **connection chain** in order and stop at the first link that fails. Ea
 | Thing | Value |
 |---|---|
 | Arm adapters | 2x WCH CH343, USB id `1a86:55d3`, driver `cdc_acm` -> `/dev/ttyACM*` |
-| Adapter serials | `5B14033769`, `5876042951` (leader/follower mapping: confirm by unplugging one; record it in the profile) |
+| Adapter serials | leader `5876042951`, follower `5B14033769` (assigned 2026-12-22, saved in `profiles/so100-fc.yaml`; check with `make devices`) |
 | Stable path | `/dev/serial/by-id/usb-1a86_USB_Single_Serial_<serial>-if00` |
 | Calibration | id `so100-fc` for both arms: `~/.cache/huggingface/lerobot/calibration/robots/so_follower/so100-fc.json`, `.../teleoperators/so_leader/so100-fc.json`. If missing, copy the existing `*_follower.json` / `*_leader.json` there with `cp -n` (slice 3) |
 | LeRobot | 0.7.0 in the project container (target); conda env `lerobot` holds an unreleased 0.5.2 snapshot, usable until the container exists |

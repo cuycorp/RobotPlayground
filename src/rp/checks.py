@@ -8,12 +8,14 @@ from datetime import date
 from pathlib import Path
 
 from rp import budget
+from rp.profile import Role
+from rp.registry import LocatedArm, SerialDevice
 
 
 @dataclass(frozen=True)
 class Check:
     name: str
-    colour: str  # green = ready, red = failed, yellow = needs a step from you
+    colour: str  # green = ready, red = failed, yellow = needs a step from you, grey = not checked yet
     word: str
     evidence: str
     next_step: str = ""
@@ -86,3 +88,36 @@ def run_limit(state: Path, tax: float, limit: float | None) -> Check:
     if longest and limit < longest:
         return Check("Limit per run", "yellow", "Below the longest run", f"limit ${limit:.2f}; {reach}", "Raise the limit, or accept shorter runs")
     return Check("Limit per run", "green", "Set", f"limit ${limit:.2f}; {reach}")
+
+
+def board(arm: LocatedArm) -> Check:
+    if not arm.usb_serial:
+        return Check("Board", "yellow", "Assign a role", "no adapter saved for this arm",
+                     f"Plug in this arm, then: make assign ROLE={arm.role}")
+    if not arm.adapter:
+        return Check("Board", "red", "Not found", f"serial number {arm.usb_serial} is not plugged in",
+                     "Try another cable, then another port")
+    if not arm.adapter.port:
+        return Check("Board", "red", "No stable port", f"{_seen(arm.adapter)}, but nothing in /dev/serial/by-id",
+                     "Unplug the USB cable, plug it in again and wait two seconds")
+    return Check("Board", "green", "Found", _seen(arm.adapter))
+
+
+def board_without_role(adapter: SerialDevice, free_roles: list[Role]) -> Check:
+    if free_roles:
+        step = " or ".join(f"make assign ROLE={role}" for role in free_roles)
+    else:
+        step = "Both roles are taken. To use this one, set a usb_serial to null in the profile"
+    return Check("Board", "yellow", "Assign a role", _seen(adapter), step)
+
+
+def motors() -> Check:
+    return Check("Motors", "grey", "Not checked yet", "this check comes with slice 2")
+
+
+def calibration() -> Check:
+    return Check("Calibration", "grey", "Not checked yet", "this check comes with slice 3")
+
+
+def _seen(adapter: SerialDevice) -> str:
+    return f"serial number {adapter.serial}, now {adapter.tty}, USB id {adapter.usb_id}"

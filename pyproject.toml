@@ -3,7 +3,7 @@ name = "robotplayground"
 version = "0.0.1"
 description = "A thin, transparent layer over LeRobot for two SO-100 arms"
 requires-python = ">=3.12"
-dependencies = ["typer", "pydantic", "pyyaml"]
+dependencies = ["typer", "pydantic", "pyyaml", "pyudev"]
 
 [project.scripts]
 rp = "rp.cli:app"

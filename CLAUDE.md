@@ -37,10 +37,11 @@ Local training is a smoke test only (`--steps=10`).
 
 ## Commands
 
-The `Makefile` holds short names for these: `make` lists them (`setup`, `build`, `prices`, `status`, `balance USD=50`, `test`). Add a target when a slice adds a command, and show the short name to the user.
+The `Makefile` holds short names for these: `make` lists them (`setup`, `build`, `prices`, `status`, `balance USD=50`, `devices`, `assign ROLE=leader`, `test`). Add a target when a slice adds a command, and show the short name to the user.
 
 - `docker compose run --rm gpu`: read GPU prices into `state/gpu.json` (the two containers share only `state/`, which is gitignored).
 - `docker compose run --rm app rp status`: credits, expected cost, missing keys. `... rp balance <dollars>` saves the balance.
+- `docker compose run --rm app rp devices`: the leader and follower, found or not, with their port. `... rp devices --assign leader|follower` saves which adapter has that role in the profile, once per arm.
 - `docker compose run --rm app pytest -q tests -p no:cacheprovider`: tests. `src/` is mounted, so only dependency changes need `docker compose build`.
 - Provider, GPU and CPU count live only in `gpu/train.yaml`. Costs include `TAX_PERCENT` from `.env`.
 

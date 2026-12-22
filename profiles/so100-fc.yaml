@@ -2,11 +2,11 @@ name: so100-fc
 arms:
   leader:                              # the arm you move by hand
     type: so100_leader
-    usb_serial: null                   # found in slice 1
+    usb_serial: "5876042951"                   # found in slice 1
     calibration: so100-fc
   follower:                            # the arm that does the work
     type: so100_follower
-    usb_serial: null                   # found in slice 1
+    usb_serial: "5B14033769"                   # found in slice 1
     calibration: so100-fc
 cameras:
   exterior: { source: phone, device: /dev/video20, width: 640, height: 480, fps: 30 }

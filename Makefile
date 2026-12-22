@@ -2,7 +2,7 @@
 APP := docker compose run --rm app
 
 .DEFAULT_GOAL := help
-.PHONY: help setup build prices status balance test
+.PHONY: help setup build prices status balance devices assign test
 
 help: ## List these commands
 	@awk -F ':.*## ' '/^[a-z]+:.*## / {printf "  make %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -24,6 +24,13 @@ status: ## Show what is ready, what is missing and the costs
 balance: ## Save your GPU credits: make balance USD=50
 	@test -n "$(USD)" || { echo "Add the amount, for example: make balance USD=50"; exit 1; }
 	@$(APP) rp balance $(USD)
+
+devices: ## Show the leader and the follower: found or not, and on which port
+	@$(APP) rp devices || true
+
+assign: ## Save which arm is plugged in: make assign ROLE=leader (or follower)
+	@test -n "$(ROLE)" || { echo "Add the role, for example: make assign ROLE=leader"; exit 1; }
+	@$(APP) rp devices --assign $(ROLE)
 
 test: ## Run the automatic tests
 	$(APP) pytest -q tests -p no:cacheprovider
