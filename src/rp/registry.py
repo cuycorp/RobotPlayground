@@ -18,6 +18,7 @@ class SerialDevice:
     serial: str       # belongs to the board, so it never changes
     port: str | None  # stable path, looked up at every call; None if Linux made none
     tty: str          # follows the plug order: only evidence, never saved
+    driver: str = "unknown driver"  # the part of Linux that made the port
 
 
 class AssignmentRefused(Exception):
@@ -45,7 +46,19 @@ def serial_devices() -> list[SerialDevice]:
         if usb is None or not usb.attributes.get("serial"):
             continue
         vendor, product, serial = (usb.attributes.asstring(a) for a in ("idVendor", "idProduct", "serial"))
-        found.append(SerialDevice(f"{vendor}:{product}", serial, stable.get(tty.device_node), tty.device_node))
+        interface = tty.find_parent("usb", "usb_interface")
+        found.append(SerialDevice(f"{vendor}:{product}", serial, stable.get(tty.device_node), tty.device_node,
+                                  interface.driver if interface and interface.driver else "unknown driver"))
+    return found
+
+
+def adapters_on_usb() -> list[str]:
+    """Serial numbers of the adapters Linux sees on USB, even if no driver made a port for them."""
+    found = []
+    for usb in pyudev.Context().list_devices(subsystem="usb", DEVTYPE="usb_device"):
+        read = {a: usb.attributes.get(a, b"").decode(errors="replace") for a in ("idVendor", "idProduct", "serial")}
+        if f"{read['idVendor']}:{read['idProduct']}" == ADAPTER_USB_ID:
+            found.append(read["serial"])
     return found
 
 

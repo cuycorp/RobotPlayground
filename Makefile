@@ -2,7 +2,7 @@
 APP := docker compose run --rm app
 
 .DEFAULT_GOAL := help
-.PHONY: help setup build prices status balance devices assign test
+.PHONY: help setup build prices status balance devices assign doctor test
 
 help: ## List these commands
 	@awk -F ':.*## ' '/^[a-z]+:.*## / {printf "  make %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -31,6 +31,11 @@ devices: ## Show the leader and the follower: found or not, and on which port
 assign: ## Save which arm is plugged in: make assign ROLE=leader (or follower)
 	@test -n "$(ROLE)" || { echo "Add the role, for example: make assign ROLE=leader"; exit 1; }
 	@$(APP) rp devices --assign $(ROLE)
+
+# The container cannot see which program on the laptop uses a port, so scripts/port_programs.sh looks first.
+doctor: ## Find where the connection to an arm breaks: make doctor (or add ARM=follower)
+	@if programs=$$(sh scripts/port_programs.sh); then set -- -e "RP_PORT_PROGRAMS=$$programs"; fi; \
+	docker compose run --rm "$$@" app rp doctor $(if $(ARM),--arm $(ARM)) || true
 
 test: ## Run the automatic tests
 	$(APP) pytest -q tests -p no:cacheprovider

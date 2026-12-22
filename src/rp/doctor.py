@@ -1,0 +1,89 @@
+"""Doctor module: where does the connection to an arm break? It checks link by link and stops at the first problem."""
+from __future__ import annotations
+
+import errno
+import os
+from collections.abc import Iterator
+from dataclasses import replace
+
+from rp import checks, motors, registry
+from rp.checks import Check
+from rp.registry import LocatedArm
+
+LINKS = ("Cable and USB", "Driver", "Permission", "Identity", "Port free", "Motors and power")
+
+
+def examine(arm: LocatedArm, on_usb: list[str], programs: str | None) -> list[Check]:
+    """One result per link. `programs`: who uses the ports on the laptop; None if nobody looked."""
+    results = []
+    for check in _chain(arm, on_usb, programs):
+        results.append(check)
+        if check.colour != "green":
+            break
+    waiting = [Check(name, "grey", "Waiting", "the checks above come first") for name in LINKS[len(results):]]
+    return results + waiting
+
+
+def _chain(arm: LocatedArm, on_usb: list[str], programs: str | None) -> Iterator[Check]:
+    """Lazy: a link is only tested when the one before it passed."""
+    if not arm.usb_serial or (not arm.adapter and arm.usb_serial not in on_usb):
+        yield replace(checks.board(arm), name=LINKS[0])
+        return
+    yield Check(LINKS[0], "green", "Passed", f"looked on USB, like lsusb: found serial number {arm.usb_serial}, USB id {registry.ADAPTER_USB_ID}")
+
+    adapter = arm.adapter
+    if not adapter:
+        yield Check(LINKS[1], "red", "No serial port", "Linux sees the adapter, but made no /dev/ttyACM for it",
+                    "Plug the cable in again and read: journalctl -k -n 50 | grep cdc_acm")
+        return
+    yield Check(LINKS[1], "green", "Passed", f"{adapter.driver} made {adapter.tty}")
+
+    error = motors.open_error(adapter.tty)
+    yield _permission(adapter.tty, error)
+    yield _identity(arm)
+    yield _port_free(adapter.tty, error, programs)
+    yield _motors(adapter.port)
+
+
+def _permission(tty: str, error: int | None) -> Check:
+    if error in (None, errno.EBUSY):  # busy is a later link: Linux did allow us to try
+        return Check(LINKS[2], "green", "Passed", f"open {tty} to read and write: allowed")
+    step = {errno.EACCES: 'The container needs the group dialout: check group_add "20" in compose.yaml',
+            errno.EPERM: "Docker blocks the device: check the 166 line in device_cgroup_rules in compose.yaml",
+            }.get(error, "Plug the cable in again and wait two seconds")
+    word = "Not allowed" if error in (errno.EACCES, errno.EPERM) else "Does not open"
+    return Check(LINKS[2], "red", word, f"open {tty}: {os.strerror(error)}", step)
+
+
+def _identity(arm: LocatedArm) -> Check:
+    board = checks.board(arm)  # also catches a missing /dev/serial/by-id name
+    if board.colour != "green":
+        return replace(board, name=LINKS[3])
+    return Check(LINKS[3], "green", "Passed", f"this is the {arm.role}: {arm.adapter.port}")
+
+
+def _port_free(tty: str, error: int | None, programs: str | None) -> Check:
+    rows = [row.split(maxsplit=2) for row in (programs or "").splitlines()]
+    users = [f"{name} (process {pid})" for port, pid, name in rows if port == tty]
+    if users or error == errno.EBUSY:
+        who = ", ".join(users) or "a program that locked the port"
+        return Check(LINKS[4], "red", "Port busy", f"{tty} is used by {who}", f"Close that program. To see it: fuser -v {tty}")
+    if programs is None:
+        return Check(LINKS[4], "green", "Opens", "the laptop was not searched for programs that use it; make doctor does that")
+    return Check(LINKS[4], "green", "Passed", f"fuser {tty}: none of your programs uses it")
+
+
+def _motors(port: str) -> Check:
+    try:
+        answers = motors.read(port)
+    except OSError as error:  # ConnectionError is one too
+        return _connection_lost(str(error).strip() or type(error).__name__)
+    # A lost cable and a silent motor give the same error, so look whether the port is still there.
+    if any(a.volts is None for a in answers) and (error := motors.open_error(port)):
+        return _connection_lost(f"open {port}: {os.strerror(error)}")
+    return checks.motors(answers)
+
+
+def _connection_lost(evidence: str) -> Check:
+    return Check(LINKS[5], "red", "Connection lost", evidence.splitlines()[0],
+                 "Check the USB cable, then run the check again")

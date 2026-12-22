@@ -10,7 +10,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from rp import budget, checks, profile, registry
+from rp import budget, checks, doctor as chain, profile, registry
 from rp.checks import Check
 from rp.profile import Role
 
@@ -102,12 +102,29 @@ def devices(assign: Role | None = typer.Option(None, help="Save the plugged-in a
     boards = []
     for role, arm in arms.items():
         boards.append(checks.board(arm))
-        show(f"{role.capitalize()}, {ABOUT[role]}", arm.adapter, [boards[-1], checks.motors(), checks.calibration()])
+        show(f"{role.capitalize()}, {ABOUT[role]}", arm.adapter, [boards[-1], checks.motors_not_checked(), checks.calibration()])
     free_roles = [role for role, arm in arms.items() if not arm.usb_serial]
     for adapter in registry.without_role(robot, plugged):
         show("Adapter without a role", adapter, [checks.board_without_role(adapter, free_roles)])
     out.print()
     if any(b.colour == "red" for b in boards):
+        raise typer.Exit(1)
+
+
+@app.command()
+def doctor(arm: Role | None = typer.Option(None, help="Check only this arm")) -> None:
+    """Find where the connection to an arm breaks. Reads only; nothing moves."""
+    robot = load_robot()
+    arms, on_usb = registry.locate(robot, registry.adapters()), registry.adapters_on_usb()
+    programs = os.environ.get("RP_PORT_PROGRAMS")  # make doctor fills it: the container cannot see the laptop's programs
+    out.print(f"\n[bold]{robot.name}[/bold]")
+    failed = False
+    for role in [arm] if arm else list(Role):
+        results = chain.examine(arms[role], on_usb, programs)
+        show(f"{role.capitalize()}, {ABOUT[role]}", None, results)
+        failed = failed or any(c.colour == "red" for c in results)
+    out.print()
+    if failed:
         raise typer.Exit(1)
 
 
@@ -129,9 +146,10 @@ def save_role(role: Role, robot: profile.Profile, plugged: list[registry.SerialD
 def show(title: str, adapter: registry.SerialDevice | None, layers: list[Check]) -> None:
     """One arm, line by line. A table would cut the port path in a narrow terminal."""
     out.print(f"\n[bold]{title}[/bold]")
+    width = max(12, *(len(c.name) for c in layers))
     for c in layers:
-        out.print(f"  {c.name:<12} {state(c)}  [dim]{c.evidence}[/]", soft_wrap=True, highlight=False)
+        out.print(f"  {c.name:<{width}} {state(c)}  [dim]{c.evidence}[/]", soft_wrap=True, highlight=False)
         if c.next_step:
-            out.print(f"  {'':<12} Next step: {c.next_step}", soft_wrap=True, highlight=False)
+            out.print(f"  {'':<{width}} Next step: {c.next_step}", soft_wrap=True, highlight=False)
     if adapter and adapter.port:
-        out.print(f"  {'Port':<12} {adapter.port}", soft_wrap=True, highlight=False)
+        out.print(f"  {'Port':<{width}} {adapter.port}", soft_wrap=True, highlight=False)

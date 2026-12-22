@@ -28,7 +28,7 @@ def path_of(serial):
 
 
 def adapter(serial, tty="/dev/ttyACM0"):
-    return SerialDevice(usb_id="1a86:55d3", serial=serial, port=path_of(serial), tty=tty)
+    return SerialDevice(usb_id="1a86:55d3", serial=serial, port=path_of(serial), tty=tty, driver="cdc_acm")
 
 
 PHONE = SerialDevice(usb_id="18d1:4ee7", serial="PHONE123", port="/dev/serial/by-id/usb-Phone-if01", tty="/dev/ttyACM5")

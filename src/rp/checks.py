@@ -8,8 +8,14 @@ from datetime import date
 from pathlib import Path
 
 from rp import budget
+from rp.motors import Answer
 from rp.profile import Role
 from rp.registry import LocatedArm, SerialDevice
+
+
+# The supplies are 5 V, and both arms reported 5.6 to 5.7 V at rest (2026-12-22). These limits leave a margin
+# around that. They are our choice, not limits from the motor's maker.
+LOWEST_VOLTS, HIGHEST_VOLTS = 4.5, 6.0
 
 
 @dataclass(frozen=True)
@@ -111,8 +117,33 @@ def board_without_role(adapter: SerialDevice, free_roles: list[Role]) -> Check:
     return Check("Board", "yellow", "Assign a role", _seen(adapter), step)
 
 
-def motors() -> Check:
-    return Check("Motors", "grey", "Not checked yet", "this check comes with slice 2")
+def motors_not_checked() -> Check:
+    return Check("Motors", "grey", "Not checked yet", "make doctor asks them")
+
+
+def motors(answers: list[Answer]) -> Check:
+    """Turn "which motors answered, and with how many volts" into one clear message.
+
+    `answers` always has six items, motor 1 first. `volts` is None if that motor did not answer.
+    """
+    name = "Motors and power"
+    evidence = "read Present_Voltage: " + ", ".join(f"{a.id} {a.name} " + (f"{a.volts:.1f} V" if a.volts is not None else "no answer") for a in answers)
+    missing = [a for a in answers if a.volts is None]
+    if len(missing) == len(answers):
+        return Check(name, "yellow", "Switch on power", evidence,
+                     "Switch on the power supply of this arm. If it is on, check the cable to motor 1")
+    if missing:
+        first = missing[0]
+        step = f"Switch the power off, then reseat the cable to motor {first.id} ({first.name})"
+        if any(a.volts is not None and a.id > first.id for a in answers):  # the cable works: later motors use it too
+            step = f"The motors after it do answer, so look at motor {first.id} ({first.name}) itself: its plugs and its motor number"
+        return Check(name, "red", "Motor missing", evidence, step)
+    # The motor with the worst voltage decides: an average would hide one bad cable.
+    volts = [a.volts for a in answers]
+    if min(volts) < LOWEST_VOLTS or max(volts) > HIGHEST_VOLTS:
+        return Check(name, "yellow", "Check the voltage", evidence,
+                     f"Expected {LOWEST_VOLTS} to {HIGHEST_VOLTS} V. Check the power supply and the motor cables")
+    return Check(name, "green", "6 of 6 answer", evidence)
 
 
 def calibration() -> Check:
