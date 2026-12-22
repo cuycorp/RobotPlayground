@@ -1,0 +1,23 @@
+name: cube-in-box
+resources:
+  infra: nebius                 # <- the line to change: runpod, lambda, vast, aws ...
+  accelerators: L40S:1
+  cpus: 8+
+  max_hourly_cost: 2.00         # refuses anything more expensive
+  autostop: { idle_minutes: 10, down: true }    # safety stop: deletes the idle machine
+secrets:
+  HF_TOKEN: null                # filled in from .env, never written here
+setup: |
+  sudo apt-get update && sudo apt-get install -y curl ffmpeg
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+  ~/.local/bin/uv venv --allow-existing --python 3.12 ~/rp    # same Python everywhere
+  ~/.local/bin/uv pip install --python ~/rp "lerobot[training]==0.7.0"
+run: |
+  . ~/rp/bin/activate
+  timeout 6h lerobot-train \
+    --dataset.repo_id=cuycorp/so100_cube_in_box \
+    --policy.type=act --policy.device=cuda \
+    --policy.repo_id=cuycorp/act_so100_cube_in_box \
+    --output_dir=outputs/cube --steps=100000 --batch_size=8 \
+    --save_freq=10000 --save_checkpoint_to_hub=true \
+    --trackio.enable=true --trackio.space_id=cuycorp/rp-training

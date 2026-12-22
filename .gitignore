@@ -2,3 +2,14 @@ docs/report/build/
 __pycache__/
 .venv/
 .env
+
+docs/report/v2/build/
+docs/report/v3/build/
+docs/report/v4/build/
+docs/report/v5/build/
+docs/report/v6/build/
+
+# your balance and last known prices
+state/*
+!state/.gitkeep
+*.egg-info/

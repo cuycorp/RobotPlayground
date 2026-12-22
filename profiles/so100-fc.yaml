@@ -1,0 +1,19 @@
+name: so100-fc
+arms:
+  leader:                              # the arm you move by hand
+    type: so100_leader
+    usb_serial: null                   # found in slice 1
+    calibration: so100-fc
+  follower:                            # the arm that does the work
+    type: so100_follower
+    usb_serial: null                   # found in slice 1
+    calibration: so100-fc
+cameras:
+  exterior: { source: phone, device: /dev/video20, width: 640, height: 480, fps: 30 }
+  wrist: null                          # empty place, ready for later
+task:
+  name: cube_in_box
+  instruction: "Put the cube in the box"
+  dataset: cuycorp/so100_cube_in_box   # public
+budget:
+  max_run_usd: null                    # YOUR DECISION: the most one training run may cost, tax included

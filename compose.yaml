@@ -1,0 +1,27 @@
+services:
+  app:                                    # arms, camera, screens
+    build: { context: ., args: { LEROBOT_VERSION: "${LEROBOT_VERSION:-0.7.0}" } }
+    environment: [RP_ROBOT, HF_TOKEN, TAX_PERCENT]
+    ports: ["127.0.0.1:8000:8000"]        # only this laptop can open the app
+    volumes:
+      - /dev:/dev                         # see arms and cameras
+      - ${HOME}/.cache/huggingface:/home/rp/.cache/huggingface   # calibration, datasets
+      - ./profiles:/app/profiles          # so100-fc.yaml
+      - ./state:/app/state                # balance and last known prices
+      - ./src:/app/src                    # code changes need no rebuild
+      - ./tests:/app/tests:ro
+    device_cgroup_rules:
+      - "c 166:* rmw"                     # allow serial adapters (the arms)
+      - "c 81:* rmw"                      # allow cameras, also the phone
+    group_add: ["20", "44"]               # Linux groups: dialout, video
+
+  gpu:                                    # rents and stops machines; cannot see the arms
+    build: ./gpu
+    environment: [HF_TOKEN]
+    volumes:
+      - ${HOME}/.nebius:/home/rp/.nebius:ro  # Nebius key file
+      - ./state:/state                    # writes prices here for the app
+      - ./gpu/train.yaml:/gpu/train.yaml:ro
+      - gpu-state:/home/rp/.sky           # remembers machines that are running
+volumes:
+  gpu-state:

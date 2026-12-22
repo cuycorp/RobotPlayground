@@ -1,0 +1,16 @@
+[project]
+name = "robotplayground"
+version = "0.0.1"
+description = "A thin, transparent layer over LeRobot for two SO-100 arms"
+requires-python = ">=3.12"
+dependencies = ["typer", "pydantic", "pyyaml"]
+
+[project.scripts]
+rp = "rp.cli:app"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
