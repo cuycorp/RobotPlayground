@@ -13,3 +13,6 @@ docs/report/v6/build/
 state/*
 !state/.gitkeep
 *.egg-info/
+
+# commit commands waiting to be run
+COMMITS.md

@@ -14,9 +14,11 @@ Walk the **connection chain** in order and stop at the first link that fails. Ea
 | Arm adapters | 2x WCH CH343, USB id `1a86:55d3`, driver `cdc_acm` -> `/dev/ttyACM*` |
 | Adapter serials | `5B14033769`, `5876042951` (leader/follower mapping: confirm by unplugging one; record it in the profile) |
 | Stable path | `/dev/serial/by-id/usb-1a86_USB_Single_Serial_<serial>-if00` |
-| Calibration | `~/.cache/huggingface/lerobot/calibration/robots/so_follower/magnus_follower.json`, `.../teleoperators/so_leader/magnus_leader.json` |
-| LeRobot | 0.5.2, conda env `lerobot` (`~/miniconda3/envs/lerobot`), editable checkout `~/lerobot` |
-| Camera | Integrated webcam `0c45:671b`, use `fourcc=MJPG` (all USB devices share one USB 2.0 bus) |
+| Calibration | id `so100-fc` for both arms: `~/.cache/huggingface/lerobot/calibration/robots/so_follower/so100-fc.json`, `.../teleoperators/so_leader/so100-fc.json`. If missing, copy the existing `*_follower.json` / `*_leader.json` there with `cp -n` (slice 3) |
+| LeRobot | 0.7.0 in the project container (target); conda env `lerobot` holds an unreleased 0.5.2 snapshot, usable until the container exists |
+| Exterior camera | The user's Android phone: DroidCam over USB into `v4l2loopback`, always `/dev/video20`. Not tested yet (slice 5). Never print or commit the phone's serial; it stays in `.env` as `ANDROID_SERIAL` |
+| Spare camera | Integrated webcam `0c45:671b`, use `fourcc=MJPG` (all USB devices share one USB 2.0 bus) |
+| Wrist camera | None yet. Report it as "not installed", never as a failure |
 
 ## The chain
 
@@ -26,19 +28,27 @@ Walk the **connection chain** in order and stop at the first link that fails. Ea
 4. **Name** — always pass the `/dev/serial/by-id/...` path. `ttyACM<n>` numbers follow plug order and go stale.
 5. **Port busy** — `fuser /dev/ttyACM*` must be empty. LeLab, phosphobot, or a crashed lerobot process can hold it.
 6. **Motors** — the bus answers on all 6 IDs (1-6) at 1 Mbps; a partial answer means a loose daisy-chain cable or low supply voltage.
-7. **Calibration** — the file `<calibration root>/<robot name>/<id>.json` exists. Robot name is `so_follower` / `so_leader` for both SO-100 and SO-101 types in 0.5.2; pass `--robot.id=magnus_follower`, `--teleop.id=magnus_leader`.
-8. **Version** — run lerobot from the `lerobot` env only. LeLab bundles its own LeRobot (v0.7.0) and its own port cache.
+7. **Calibration** — the file `<calibration root>/<robot name>/<id>.json` exists. Robot name is `so_follower` / `so_leader` for both SO-100 and SO-101 types; pass `--robot.id=so100-fc`, `--teleop.id=so100-fc`.
+8. **Version** — run lerobot from the project container. Inside it, "Operation not permitted" on a device means a missing `device_cgroup_rules` entry (166 serial, 81 video).
 
 Done when every link reports pass with its evidence, or the first failing link is named with its fix.
 
-## LeLab gotchas
+## LeLab
 
-LeLab is SO-101-only and stores ports by kernel name in `~/.cache/huggingface/lerobot/ports/{leader,follower}_port.txt` (found holding a stale `/dev/ttyACM4`). If the user wants LeLab, overwrite those files with the by-id paths; prefer the lerobot CLI.
+Not used by this project. Close it before a session, since it can hold the port. Its saved port files (`~/.cache/huggingface/lerobot/ports/`) contain old `ttyACM` names. SO-100 vs SO-101 naming is not a fault: LeRobot registers both on the same class. An Android phone also shows up as `/dev/ttyACM*`; accept only USB id `1a86:55d3`.
+
+## Phone camera
+
+```bash
+sudo modprobe v4l2loopback video_nr=20 card_label=so100-fc-exterior exclusive_caps=1
+droidcam-cli -dev=/dev/video20 -size=640x480 adb 4747
+```
+"unauthorized" in `adb devices`: accept the message on the phone. Black picture: the app is closed or the phone is locked. Plan B is scrcpy 5.x from its website (Ubuntu's version is too old for camera use).
 
 ## Teleop check command
 
 ```bash
 conda run -n lerobot lerobot-teleoperate \
-  --robot.type=so100_follower --robot.port=/dev/serial/by-id/<follower> --robot.id=magnus_follower \
-  --teleop.type=so100_leader  --teleop.port=/dev/serial/by-id/<leader>  --teleop.id=magnus_leader
+  --robot.type=so100_follower --robot.port=/dev/serial/by-id/<follower> --robot.id=so100-fc \
+  --teleop.type=so100_leader  --teleop.port=/dev/serial/by-id/<leader>  --teleop.id=so100-fc
 ```

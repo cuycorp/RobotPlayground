@@ -1,39 +1,83 @@
 # RobotPlayground
 
-A thin, transparent layer over LeRobot for two SO-100 arms (leader + follower) and cameras: device profiles keyed by USB serial, a `rp doctor` that shows where a connection breaks, and one-command hops to the Hugging Face Hub, Nebius GPUs and a MuJoCo twin. The full definition, comparisons and roadmap are in `docs/RobotPlayground_Project_Definition.pdf`.
+A thin, transparent layer over LeRobot for two SO-100 arms (leader + follower) and cameras. The robot is named **`so100-fc`** in profiles, calibration ids, the app and commands. It provides device profiles keyed by USB serial, a `rp doctor` that shows where a connection breaks, and one-command hops to the Hugging Face Hub, a rented GPU (Nebius first) and a MuJoCo twin. The full definition, technology stack, comparisons and roadmap are in `docs/RobotPlayground_Project_Definition_v6.pdf` (v1 to v5 are superseded; source in `docs/report/v6/`). Existing versions are never modified; a change means a new version: see `.claude/rules/project-definition-pdf.md`.
+
+The first task is **put the cube in the box**: dataset `cuycorp/so100_cube_in_box` (public), policy ACT, `cuycorp/act_so100_cube_in_box`. This project stands alone; it does not depend on the user's other robotics repos.
 
 The user is learning robot learning. Work in small runnable steps (their own rule: "less planning, more practice") and leave the meaningful design decisions in the code to them.
 
 ## Where work runs
 
-This laptop (Dell Inspiron 7586, i7-8565U, 14 GB) has **no usable GPU**: the MX150's PCIe link failed and it has been absent from the bus since 2026-11-03. Place every task by this rule:
+This laptop (Dell Inspiron 7586, i7-8565U, 14 GB) has **no usable GPU**; treat it as CPU-only and do not plan around a local one. Place every task by this rule:
 
 - USB or under 50 ms (teleop, record, calibration, doctor, MuJoCo, URDF Studio): laptop.
-- GPU for more than a few minutes (training, VLA inference, parallel sim): Nebius VM.
-- Anything kept or shared (datasets, checkpoints, demo pages): Hugging Face Hub, user `cuycorp`.
+- GPU for more than a few minutes (training, VLA inference, parallel sim): rented GPU through the GPU module.
+- Anything kept or shared (datasets, checkpoints, training charts via Trackio): Hugging Face Hub, user `cuycorp`.
 
 Local training is a smoke test only (`--steps=10`).
 
 ## Architecture rules
 
-- One Python core; the `rp` CLI and the later web GUI (FastAPI + React/shadcn, Rerun for live streams) are both thin clients of it. GUI code holds no robot logic.
+- One Python core; the `rp` CLI and the GUI are both thin clients of it. GUI code holds no robot logic.
+- The GUI is a **local web app** (FastAPI + React/shadcn) served on `127.0.0.1:8000` from the container; not a desktop app. A **public showcase** of the same frontend (demo mode) is published to GitHub Pages: it holds no keys, no arm control and no GPU buttons, and reads only public Hugging Face data.
+- The GitHub repo is **public**: nothing private goes in commits, recordings or screenshots.
+- LeLab is not used: not run, forked or copied.
+- Everything runs in **Docker Compose**, as two services: `app` (LeRobot, arms, GUI) and `gpu` (SkyPilot, provider keys, no device access). They stay separate because LeRobot 0.7.0 and SkyPilot 0.15 cannot be installed together. Device access needs `/dev:/dev`, `device_cgroup_rules` for majors 166 (serial) and 81 (video), and `group_add` 20 and 44.
 - Wrap LeRobot; build configs from profiles and call its APIs. Never fork or patch it.
-- A device is identified by USB serial (fallback: physical port path), resolved to `/dev/serial/by-id/...` at connect time. `ttyACM<n>` names are never stored.
+- An arm is found by the USB serial of its adapter (the board, not the cable), resolved to `/dev/serial/by-id/...` at connect time. `ttyACM<n>` names are never stored.
 - Every check returns pass/fail, the evidence (command + output) and a fix hint. Surfacing evidence is the product.
-- Secrets (`HF_TOKEN`, Nebius credentials) come from the environment, never from files in the repo.
-- Every script that starts a Nebius VM stops it in a `finally` / `trap EXIT` block.
+- Secrets live in a gitignored `.env` loaded by Compose; commit only `.env.example`. Nebius needs a service-account key *file*: it stays in `~/.nebius/credentials.json`, outside the repo. Never print or commit a secret value.
+- **The GPU provider is swappable.** App code talks only to the GPU module, which answers five questions: what will it cost, start this job, how is it going, stop and delete it, how much credit is left. SkyPilot does the work; the provider is the `infra:` line in `gpu/train.yaml`. No provider name in app code.
+- The Start screen and `rp status` show credits and the expected spending for the task before anything is rented. Nebius has no balance endpoint, so the user types the balance and the app subtracts run costs.
+- No spending limit. Before every paid run the user reads a **Training plan** (dataset, steps, GPU, time, cost with tax, credits before and after) and approves it; `rp train` shows the same plan and waits for "yes". A run is stopped by checking its progress on the rented machine; the last resort is a time limit of twice the planned time, not a fixed 6 hours (slice 8).
+- An arm is checked in layers, one per slice: board (1), motors (2), calibration (3). It is "Ready" only when all three pass; an untested layer is grey, "Not checked yet". Before any movement, `rp` compares the motors with both calibration files (read only) and refuses to start if an arm holds the other arm's calibration; LeRobot's "Press ENTER" prompt would overwrite it.
+- Cameras: the exterior camera is the user's phone (DroidCam over USB -> `/dev/video20`). The profile keeps `wrist: null`; every camera feature must handle one or two cameras, all 640x480 (ACT needs equal sizes).
+- The simulator is MuJoCo in the browser (`@mujoco/mujoco`), so it also works on the public site.
+- Every script that starts a rented VM stops it in a `finally` / `trap EXIT` block, and the VM also stops itself at a time limit. Use `nebius compute instance stop`; a Linux `shutdown` inside the VM makes Nebius restart it and keep charging.
+
+## Commands
+
+The `Makefile` holds short names for these: `make` lists them (`setup`, `build`, `prices`, `status`, `balance USD=50`, `test`). Add a target when a slice adds a command, and show the short name to the user.
+
+- `docker compose run --rm gpu`: read GPU prices into `state/gpu.json` (the two containers share only `state/`, which is gitignored).
+- `docker compose run --rm app rp status`: credits, expected cost, missing keys. `... rp balance <dollars>` saves the balance.
+- `docker compose run --rm app pytest -q tests -p no:cacheprovider`: tests. `src/` is mounted, so only dependency changes need `docker compose build`.
+- Provider, GPU and CPU count live only in `gpu/train.yaml`. Costs include `TAX_PERCENT` from `.env`.
 
 ## Environment
 
-- LeRobot 0.5.2 lives in conda env `lerobot` (editable checkout `~/lerobot`). Confirm CLI flags against that checkout, not memory: names changed across versions (e.g. calibration dirs `so_follower/`, not `so100_follower/`).
+- The container pins LeRobot **0.7.0** (`LEROBOT_VERSION` in `.env`). Confirm CLI flags inside the container, not from memory: 0.7 drives the Feetech motors through `rustypot` (no `scservo_sdk`), replaced `async_inference` with `lerobot-policy-server` + `lerobot-rollout --inference.type=remote` (Zenoh transport), and appends a date to dataset names unless `--dataset.no_stamp=true`.
+- The conda env `lerobot` holds 0.5.2, an unreleased development snapshot (`~/lerobot`). Leave it untouched.
 - Docker 29 and `uv` are installed. Generated helper artifacts go under `scripts/`, not the repo root.
 
 ## Skills
 
 - `so-arm-connect`: the connection chain and this machine's verified device facts. Use before any hardware session.
-- `lerobot-workflow`: record -> push -> train (Nebius) -> deploy (async inference), with verified commands.
+- `lerobot-workflow`: record -> push -> train (rented GPU) -> deploy (local or remote inference), with verified commands.
 - `huggingface-skills` plugin (`hf-cli` etc.): Hub repos, Spaces, Trackio.
 
-## Roadmap
+## GUI rules
 
-P0 by-id paths and udev -> P1 registry + `rp doctor` -> P2 record + Hub -> P3 Nebius training -> P4 remote inference -> P5 MuJoCo twin (parallel) -> P6 Zenoh only if a second machine appears. Task and policy research (the SO-100 chess player) lives in `~/Desktop/Robotics/Modern-Robot-Learning`; this repo is its infrastructure.
+- Eight tabs: Start, Devices, Session, Data, Training plan, Train, Sim, Doctor log; plus the public Live site.
+- Status colours mean one thing everywhere: **green** = running/ready, **red** = not running/not connected/failed, **yellow** = needs a step from the user (e.g. a missing key). Always pair colour with an icon and a word.
+- Label before code: say what a thing is and what it is for, then its value; technical ids (`1a86:55d3`) go last, as tags.
+
+## Slices
+
+Build one vertical slice at a time, test it with the user and the connected arms, and start the next only when it passes. Keep diagnosis and implementation steps in separate sections of any document.
+
+0 Docker + `.env` base -> 1 see the arms -> 2 talk to motors -> 3 first teleop -> 4 Devices + Doctor log screens -> 5 phone camera -> 6 record -> 7 Hub -> 8 training -> 9 run the policy -> 10 MuJoCo twin -> 11 live site (10 and 11 any time after 4). Details, expected results and failure tables are in Part B of the v6 PDF.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live in GitHub Issues on `cuycorp/RobotPlayground` (public), through the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.

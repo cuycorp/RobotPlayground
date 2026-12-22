@@ -1,0 +1,31 @@
+# RobotPlayground
+
+The language for connecting, recording, training and running the robot `so100-fc`, a pair of SO-100 arms.
+
+## Hardware
+
+**Arm**:
+One physical SO-100 robot arm, with its six motors.
+_Avoid_: Robot (that is the pair), device
+
+**Adapter**:
+The electronic board on an **Arm** that joins its motors to the USB cable. It carries the serial number; the cable has none.
+_Avoid_: Cable, port, motor board
+
+**Role**:
+What an **Arm** is for: *leader* (moved by hand) or *follower* (does the work).
+_Avoid_: Type, side
+
+**Calibration**:
+The ruler that turns the raw numbers of an **Arm**'s motors into joint angles. It is kept in the motors and in a file, and is not a position to return to.
+_Avoid_: Home position, reset
+
+## Training
+
+**Training run**:
+One training of a policy on a rented GPU, from start to stop.
+_Avoid_: Job, session
+
+**Training plan**:
+The overview of one **Training run** (what it trains on, how long, what it costs) that the user reads and approves before a GPU is rented.
+_Avoid_: Estimate, budget, limit
