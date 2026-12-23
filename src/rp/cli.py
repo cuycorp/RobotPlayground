@@ -109,14 +109,25 @@ def devices(assign: Role | None = typer.Option(None, help="Save the plugged-in a
 
 
 @app.command()
-def doctor(arm: Role | None = typer.Option(None, help="Check only this arm")) -> None:
-    """Find where the connection to an arm breaks. Reads only; nothing moves."""
+def doctor(arm: Role | None = typer.Option(None, help="Check only this arm"),
+           camera: str | None = typer.Option(None, help="Check only this camera, for example exterior")) -> None:
+    """Find where the connection to an arm or a camera breaks. Reads only; nothing moves."""
     robot = load_robot()
+    if camera is not None and camera not in robot.cameras:
+        raise typer.BadParameter(f"The profile has no camera '{camera}'. It has: {', '.join(robot.cameras)}")
+    everything = arm is None and camera is None
     out.print(f"\n[bold]{robot.name}[/bold]")
     failed = False
-    for role in [arm] if arm else list(Role):
+    for role in list(Role) if everything else [arm] if arm else []:
         results = chain.check_and_keep(robot, role, port_programs(), state_folder()).links
         show(role.title, None, results)
+        failed = failed or any(c.colour == "red" for c in results)
+    for name in list(robot.cameras) if everything else [camera] if camera else []:
+        entry = chain.check_camera_and_keep(robot, name, os.environ.get("RP_PHONE"), state_folder())  # make fills it
+        if entry is None and everything:
+            continue  # an empty place is no problem
+        results = entry.links if entry else [checks.camera_not_installed()]
+        show(chain.title(name), None, results)
         failed = failed or any(c.colour == "red" for c in results)
     out.print()
     if failed:

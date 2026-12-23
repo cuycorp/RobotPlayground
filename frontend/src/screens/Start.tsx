@@ -17,11 +17,12 @@ export function Start() {
   const error = devices.error ?? status.error
   if (error) return <ProblemBox error={error} />
   if (!devices.data || !status.data) return <Loading />
-  const { arms } = devices.data
+  const { arms, cameras } = devices.data
   const { checks, task, costs, balance } = status.data
   const credits = checks.find((c) => c.name === 'Credits')
 
   const waiting = arms.find((a) => a.state.next_step) ?? arms.find((a) => a.checking)
+  const camera = cameras.find((c) => c.state.next_step)
   const other = checks.find((c) => c.colour === 'red') ?? checks.find((c) => c.next_step)
   return (
     <div className="space-y-3">
@@ -41,6 +42,8 @@ export function Start() {
           <NextStep check={waiting.state} title={`${ARM_NAME[waiting.role]}: ${waiting.state.word.toLowerCase()}`}>
             {waiting.usb_serial && <CheckButton role={waiting.role} checking={waiting.checking} first />}
           </NextStep>
+        ) : camera ? (
+          <NextStep check={camera.state} title={`${camera.title}: ${camera.state.word.toLowerCase()}`} />
         ) : other ? (
           <NextStep check={other} title={`${other.name}: ${other.word.toLowerCase()}`} />
         ) : (
@@ -59,6 +62,7 @@ export function Start() {
 
       <Panel icon={ListChecks} title="Ready today">
         {arms.map((arm) => <CheckLine key={arm.role} name={ARM_NAME[arm.role]} chip={<Chip {...arm.state} />} evidence={arm.state.evidence} />)}
+        {cameras.map((c) => <CheckLine key={c.name} name={c.title} chip={<Chip {...c.state} />} evidence={c.state.evidence} />)}
         {checks.map((c) => <CheckLine key={c.name} name={c.name} chip={<Chip {...c} />} evidence={c.evidence} />)}
       </Panel>
     </div>

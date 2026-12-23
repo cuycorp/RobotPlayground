@@ -3,7 +3,7 @@ import { cn } from 'cn'
 import { useState } from 'react'
 import { CheckButton, Chip, Loading, NextStep, Panel, ProblemBox } from '@/components/parts'
 import { Button } from '@/components/ui/button'
-import { ARM_NAME, useDevices, useHistory, type Arm, type Entry, type Role } from '@/lib/api'
+import { ARM_NAME, partName, useDevices, useHistory, type Arm, type Entry, type Role } from '@/lib/api'
 import { when } from '@/lib/format'
 
 const QUESTIONS: Record<string, [LucideIcon, string]> = {
@@ -119,7 +119,7 @@ function Earlier() {
             <span className="inline-flex flex-wrap items-center gap-3 align-middle">
               <span className="w-24 text-muted-foreground">{when(entry.at)}</span>
               <Chip {...entry.result} />
-              <span>{ARM_NAME[entry.role]}, {entry.result.colour === 'green' ? entry.result.evidence : `stopped at ${entry.result.name}`}</span>
+              <span>{partName(entry)}, {entry.result.colour === 'green' ? entry.result.evidence : `stopped at ${entry.result.name}`}</span>
             </span>
           </summary>
           <div className="mt-2"><Output entry={entry} /></div>

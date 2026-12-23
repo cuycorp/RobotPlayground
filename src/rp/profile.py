@@ -3,9 +3,10 @@ from __future__ import annotations
 
 from enum import StrEnum
 from pathlib import Path
+from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, PositiveFloat, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, PositiveFloat, PositiveInt, ValidationError, model_validator
 
 
 class Role(StrEnum):
@@ -54,11 +55,11 @@ class Arms(Strict):
 
 
 class Camera(Strict):
-    source: str
+    source: Literal["phone", "usb"]  # a phone is also checked on its USB cable
     device: str
-    width: int
-    height: int
-    fps: int
+    width: PositiveInt
+    height: PositiveInt
+    fps: PositiveInt
 
 
 class Task(Strict):
@@ -77,6 +78,12 @@ class Profile(Strict):
     cameras: dict[str, Camera | None]
     task: Task
     budget: Budget = Budget()
+
+    @model_validator(mode="after")
+    def equal_pictures(self) -> Profile:
+        if len({(c.width, c.height) for c in self.cameras.values() if c}) > 1:
+            raise ValueError("all cameras need the same size (width and height), because the policy ACT needs equal pictures")
+        return self
 
 
 def explain(error: ValueError) -> str:

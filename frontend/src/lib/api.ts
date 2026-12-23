@@ -15,7 +15,8 @@ export interface Check {
 export interface Entry {
   id: number
   at: string
-  role: Role
+  part: string // an arm, or the name of a camera
+  title: string
   links: Check[]
   result: Check
   command: string
@@ -33,9 +34,21 @@ export interface Arm {
   layers: { port: Check; motors: Check; calibration: Check }
 }
 
+export interface Camera {
+  name: string
+  title: string
+  source: string | null
+  device: string | null // null: an empty place, ready for a camera
+  command: string
+  state: Check
+  has_picture: boolean
+  can_connect: boolean
+}
+
 export interface Devices {
   robot: string
   arms: Arm[]
+  cameras: Camera[]
   others: { name: string; tty: string; usb_id: string; state: Check }[]
 }
 
@@ -56,6 +69,9 @@ export interface Status {
 }
 
 export const ARM_NAME: Record<Role, string> = { leader: 'Leader arm', follower: 'Follower arm' }
+
+/** A short name for a line in the history. */
+export const partName = (entry: Entry) => ARM_NAME[entry.part as Role] ?? entry.title
 
 export class Problem extends Error {
   constructor(title: string, readonly detail: string) {
@@ -83,6 +99,14 @@ export const useDevices = () =>
 export const useStatus = () => useQuery({ queryKey: ['status'], queryFn: () => ask<Status>('/api/status'), refetchInterval: 60_000 })
 
 export const useHistory = () => useQuery({ queryKey: ['history'], queryFn: () => ask<Entry[]>('/api/history'), refetchInterval: 2000 })
+
+export function useConnectCamera() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (name: string) => ask<null>(`/api/cameras/${name}/connect`, { method: 'POST' }),
+    onSettled: () => client.invalidateQueries({ queryKey: ['devices'] }),
+  })
+}
 
 export function useCheckArm() {
   const client = useQueryClient()

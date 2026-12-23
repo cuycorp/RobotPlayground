@@ -1,19 +1,21 @@
-"""Doctor module: where does the connection to an arm break? It checks link by link and stops at the first problem."""
+"""Doctor module: where does the connection to an arm or a camera break? It checks link by link and stops at the first problem."""
 from __future__ import annotations
 
 import errno
+import itertools
 import os
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from pathlib import Path
 
-from rp import calibration, checks, history, motors, registry
+from rp import calibration, cameras, checks, history, motors, registry, reservation
 from rp.checks import Check
-from rp.profile import Profile, Role
+from rp.profile import Camera, Profile, Role
 from rp.registry import LocatedArm
 from rp.reservation import reserve
 
 LINKS = ("Cable and USB", "Driver", "Permission", "Identity", "Port free", "Motors and power", "Calibration")
+CAMERA_LINKS = ("Phone", "Camera device", "Picture", "Speed")
 # While the arms are reserved for us, no rp command can use them: a row with this name is from a moment ago.
 OURSELVES = "rp"
 
@@ -28,13 +30,56 @@ def examine(robot: Profile, role: Role, programs: str | None, ours: bool) -> lis
     """One result per link. `programs`: who uses the ports on the laptop; None if nobody looked.
     `ours`: the arms are reserved for this command."""
     arm = registry.locate(robot, registry.adapters())[role]
+    return _until_a_problem(_chain(arm, registry.adapters_on_usb(), programs, ours, calibration.files(robot)), LINKS)
+
+
+def check_camera_and_keep(robot: Profile, name: str, phone: str | None, state: Path) -> history.Entry | None:
+    """Check one camera and save the result. None if its place is empty."""
+    camera = robot.cameras[name]
+    if camera is None:
+        return None
+    with reserve(state, reservation.camera(name)) as ours:
+        return history.save(state, name, examine_camera(camera, phone, ours))
+
+
+def examine_camera(camera: Camera, phone: str | None, ours: bool) -> list[Check]:
+    """`phone`: the word of adb, None if nobody looked; the picture is then checked without it."""
+    known = camera.source == "phone" and phone is not None
+    chain = _camera_chain(camera, ours)
+    if known:
+        return _until_a_problem(itertools.chain([checks.phone(phone)], chain), CAMERA_LINKS)
+    return _until_a_problem(chain, CAMERA_LINKS[1:])
+
+
+def title(part: str) -> str:
+    return Role(part).title if part in list(Role) else f"{part.capitalize()} camera"
+
+
+def command(part: str) -> str:
+    return f"make doctor {'ARM' if part in list(Role) else 'CAMERA'}={part}"
+
+
+def _until_a_problem(chain: Iterable[Check], names: tuple[str, ...]) -> list[Check]:
     results = []
-    for check in _chain(arm, registry.adapters_on_usb(), programs, ours, calibration.files(robot)):
+    for check in chain:
         results.append(check)
         if check.colour != "green":
             break
-    waiting = [Check(name, "grey", "Waiting", "the checks above come first") for name in LINKS[len(results):]]
-    return results + waiting
+    return results + [Check(name, "grey", "Waiting", "the checks above come first") for name in names[len(results):]]
+
+
+def _camera_chain(camera: Camera, ours: bool) -> Iterator[Check]:
+    yield checks.camera_device(camera, cameras.open_error(camera.device))
+    if not ours:
+        yield checks.camera_reserved()
+        return
+    try:
+        look = cameras.measure(camera)
+    except cameras.Failed as problem:
+        yield checks.no_picture(camera, problem)
+        return
+    yield checks.picture(camera, look)
+    yield checks.speed(camera, look)
 
 
 def _chain(arm: LocatedArm, on_usb: list[str], programs: str | None, ours: bool, files: dict[Role, Path]) -> Iterator[Check]:

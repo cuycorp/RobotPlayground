@@ -1,14 +1,15 @@
 # Short names for the long Docker commands. Type "make" to list them.
 APP := docker compose run --rm app
-# The container cannot see which program on the laptop uses a port, so scripts/port_programs.sh looks first.
+# The container cannot see which program on the laptop uses a port, or the phone, so two scripts look first.
 ARMS = if programs=$$(sh scripts/port_programs.sh); then set -- -e "RP_PORT_PROGRAMS=$$programs"; fi; \
+	if phone=$$(sh scripts/phone_state.sh); then set -- "$$@" -e "RP_PHONE=$$phone"; fi; \
 	docker compose run --rm "$$@" app
 
 .DEFAULT_GOAL := help
-.PHONY: help setup build prices status balance devices assign doctor calibrate teleop app test
+.PHONY: help setup build prices status balance devices assign doctor calibrate teleop camera camera-driver app test
 
 help: ## List these commands
-	@awk -F ':.*## ' '/^[a-z]+:.*## / {printf "  make %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk -F ':.*## ' '/^[a-z-]+:.*## / {printf "  make %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 setup: ## First time only: create .env and the folder for the GPU key
 	@mkdir -p ~/.nebius
@@ -35,8 +36,8 @@ assign: ## Save which arm is plugged in: make assign ROLE=leader (or follower)
 	@test -n "$(ROLE)" || { echo "Add the role, for example: make assign ROLE=leader"; exit 1; }
 	@$(APP) rp devices --assign $(ROLE)
 
-doctor: ## Find where the connection to an arm breaks: make doctor (or add ARM=follower)
-	@$(ARMS) rp doctor $(if $(ARM),--arm $(ARM)) || true
+doctor: ## Find where a connection breaks: make doctor (or add ARM=follower, or CAMERA=exterior)
+	@$(ARMS) rp doctor $(if $(ARM),--arm $(ARM)) $(if $(CAMERA),--camera $(CAMERA)) || true
 
 calibrate: ## Record the ruler of one arm: make calibrate ROLE=leader (or follower)
 	@test -n "$(ROLE)" || { echo "Add the role, for example: make calibrate ROLE=leader"; exit 1; }
@@ -44,6 +45,12 @@ calibrate: ## Record the ruler of one arm: make calibrate ROLE=leader (or follow
 
 teleop: ## The follower copies the leader: make teleop SECONDS=10
 	@$(ARMS) rp teleop $(if $(SECONDS),--seconds $(SECONDS)) || true
+
+camera: ## Use your phone as the exterior camera: make camera IP=<address in DroidCam> (or IP=usb)
+	@sh scripts/phone_camera.sh "$(IP)" || true
+
+camera-driver: ## Once: start the virtual camera at every start of the laptop, so the button in the app is enough
+	@sh scripts/camera_driver.sh || true
 
 app: ## Open the app in your browser: http://localhost:8000 (stop it with Ctrl-C)
 	@echo "In a few seconds, open http://localhost:8000 in your browser. Stop the app with Ctrl-C."

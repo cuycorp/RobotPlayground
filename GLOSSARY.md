@@ -20,6 +20,14 @@ _Avoid_: Type, side
 The ruler that turns the raw numbers of an **Arm**'s motors into joint angles. It is kept in the motors and in a file, and is not a position to return to.
 _Avoid_: Home position, reset
 
+**Exterior camera**:
+The camera that sees the whole table. Today it is the user's phone.
+_Avoid_: Webcam, main camera
+
+**Wrist camera**:
+A camera on the gripper of the follower. Its place is empty now; an empty place is never a failure.
+_Avoid_: Second camera
+
 **Step limit**:
 How far ahead of the follower its next goal may be, measured from where it is now. It limits speed and force, not the final pose.
 _Avoid_: Speed limit, safety limit

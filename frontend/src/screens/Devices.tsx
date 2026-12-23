@@ -1,8 +1,9 @@
-import { Bot, Camera, CircleHelp, Cpu, Fingerprint, Hand, Plug, Ruler, ScanSearch, Settings, Smartphone, Stethoscope, Zap } from 'lucide-react'
+import { Bot, Camera, CircleHelp, Cpu, Fingerprint, Gauge, Hand, Plug, Ruler, ScanSearch, Settings, Smartphone, Stethoscope, Video, Zap } from 'lucide-react'
 import { CheckButton, Chip, Loading, NextStep, Panel, ProblemBox, Row, Tag } from '@/components/parts'
 import { Button } from '@/components/ui/button'
-import { ARM_NAME, useCheckArm, useDevices, type Arm, type Devices as Answer } from '@/lib/api'
+import { ARM_NAME, useCheckArm, useConnectCamera, useDevices, type Arm, type Devices as Answer } from '@/lib/api'
 import { when } from '@/lib/format'
+import { useEffect, useRef, useState } from 'react'
 
 export function Devices() {
   const { data, error } = useDevices()
@@ -11,7 +12,7 @@ export function Devices() {
   return (
     <div className="grid items-start gap-3 lg:grid-cols-2">
       {data.arms.map((arm) => <ArmBoard key={arm.role} arm={arm} />)}
-      <Cameras />
+      <Cameras cameras={data.cameras} />
       <Others others={data.others} />
       <CheckBoth arms={data.arms} />
     </div>
@@ -54,12 +55,54 @@ export function ArmBoard({ arm }: { arm: Arm }) {
   )
 }
 
-const Cameras = () => (
+const SEES: Record<string, string> = { exterior: 'Sees the whole table', wrist: 'Close view of the gripper' }
+
+const Cameras = ({ cameras }: Pick<Answer, 'cameras'>) => (
   <Panel icon={Camera} title="Cameras" about="What the policy will see">
-    <Row icon={Smartphone} label="Exterior camera" about="Your phone, sees the whole table" value="" status={<Chip colour="grey" word="Comes in slice 5" />} />
-    <Row icon={Camera} label="Wrist camera" about="Optional. Its place is kept free" value="" status={<Chip colour="grey" word="Not installed" />} />
+    {cameras.map((camera) => {
+      const { name, title, source, device, state } = camera
+      const phone = source === 'phone'
+      return (
+        <div key={name}>
+          <Row icon={phone ? Smartphone : Camera} label={title} about={device ? (SEES[name] ?? 'Sees the robot') : 'Optional. Its place is kept free'}
+            value={device && <>{phone ? 'Your phone' : 'USB camera'} <Tag>{device}</Tag></>} status={<Chip {...state} />} />
+          {state.value && <Row icon={Gauge} label="Picture" about="Size and speed" value={state.value} />}
+          {camera.has_picture && <LivePicture name={name} title={title} />}
+          {state.next_step ? <NextStep check={state}>{camera.can_connect && <ConnectButton name={name} />}</NextStep>
+            : camera.can_connect && <div className="mt-2 flex justify-end"><ConnectButton name={name} connecting /></div>}
+          {device && <p className="mt-2 text-xs text-muted-foreground">{state.evidence}. All checks, in the terminal: <code>{camera.command}</code></p>}
+        </div>
+      )
+    })}
   </Panel>
 )
+
+/** Connects the phone again. There is no button while a picture arrives. */
+function ConnectButton({ name, connecting = false }: { name: string; connecting?: boolean }) {
+  const connect = useConnectCamera()
+  const busy = connecting || connect.isPending
+  return (
+    <>
+      {connect.error && <span role="alert" className="text-xs text-bad">Not connected: {connect.error.message}</span>}
+      <Button size="sm" disabled={busy} onClick={() => connect.mutate(name)}><Video />{busy ? 'Connecting' : 'Connect'}</Button>
+    </>
+  )
+}
+
+/** Asks for the next picture as soon as the last one is shown. */
+function LivePicture({ name, title }: { name: string; title: string }) {
+  const [count, setCount] = useState(0)
+  const timer = useRef<number>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+  const next = (wait: number) => {
+    clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setCount((n) => n + 1), wait)
+  }
+  return (
+    <img src={`/api/cameras/${name}/picture?n=${count}`} alt={`Live picture of the ${title.toLowerCase()}`} width={640} height={480}
+      onLoad={() => next(10)} onError={() => next(500)} className="my-2 h-auto w-full rounded-md bg-background" />
+  )
+}
 
 const Others = ({ others }: Pick<Answer, 'others'>) => (
   <Panel icon={ScanSearch} title="Other things plugged in" about="Found on USB, not part of the robot">

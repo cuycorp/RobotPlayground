@@ -159,7 +159,7 @@ def test_every_check_is_kept_also_those_from_the_terminal_and_after_a_restart(br
     bench.open_errors["/dev/ttyACM1"] = errno.EACCES
     bench.run("--arm", "follower")
     newest, *older = Browser(browser.folder).http.get("/api/history").json()
-    assert newest["role"] == "follower" and newest["result"]["word"] == "Not allowed"
+    assert newest["part"] == "follower" and newest["result"]["word"] == "Not allowed"
     assert [e["result"]["word"] for e in older] == ["Passed", "Passed"]
 
 

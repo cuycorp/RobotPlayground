@@ -16,7 +16,7 @@ Walk the **connection chain** in order and stop at the first link that fails. Ea
 | Stable path | `/dev/serial/by-id/usb-1a86_USB_Single_Serial_<serial>-if00` |
 | Calibration | id `so100-fc` for both arms: `~/.cache/huggingface/lerobot/calibration/robots/so_follower/so100-fc.json`, `.../teleoperators/so_leader/so100-fc.json`. Both recorded 2026-12-22 with `make calibrate`. Do not use the older `magnus_*.json` files: the motors no longer hold those numbers |
 | LeRobot | 0.7.0 in the project container (target); conda env `lerobot` holds an unreleased 0.5.2 snapshot, usable until the container exists |
-| Exterior camera | The user's Android phone: DroidCam over USB into `v4l2loopback`, always `/dev/video20`. Not tested yet (slice 5). Never print or commit the phone's serial; it stays in `.env` as `ANDROID_SERIAL` |
+| Exterior camera | The user's Android phone: DroidCam over Wi-Fi or USB into `v4l2loopback`, always `/dev/video20`. Tested 2026-12-23 over the phone's hotspot: 25 to 30 pictures per second (the cable is not tested yet). The picture continues when the phone is locked or DroidCam is swiped away; only Stop in DroidCam ends it. Start with `make camera`, check with `make doctor CAMERA=exterior`. Never print or commit the phone's serial; it stays in `.env` as `ANDROID_SERIAL`, needed only with several phones |
 | Spare camera | Integrated webcam `0c45:671b`, use `fourcc=MJPG` (all USB devices share one USB 2.0 bus) |
 | Wrist camera | None yet. Report it as "not installed", never as a failure |
 
@@ -40,10 +40,13 @@ Not used by this project. Close it before a session, since it can hold the port.
 ## Phone camera
 
 ```bash
-sudo modprobe v4l2loopback video_nr=20 card_label=so100-fc-exterior exclusive_caps=1
-droidcam-cli -dev=/dev/video20 -size=640x480 adb 4747
+make camera IP=<address>        # Wi-Fi, address from the DroidCam screen; fails on a guest Wi-Fi, which keeps devices apart; remembered. IP=usb for the cable
+make camera                     # the same way as last time; keep it open; the user runs it, because it can ask for the password
+make doctor CAMERA=exterior     # in a second terminal
 ```
-"unauthorized" in `adb devices`: accept the message on the phone. Black picture: the app is closed or the phone is locked. Plan B is scrcpy 5.x from its website (Ubuntu's version is too old for camera use).
+The doctor walks four links: Phone (adb, only with the cable), Camera device (`/dev/video20`), Picture, Speed. `scripts/phone_camera.sh` holds the `modprobe` and `droidcam-cli` commands. Only one program can read `/dev/video20` at a time: "In use" means a browser, a video call or another rp command. Plan B is scrcpy 5.x from its website (Ubuntu's version is too old for camera use).
+
+The button Connect on the Devices screen does the same while `make app` runs. `make camera-driver`, once, starts `/dev/video20` at every start of the laptop.
 
 ## Teleop check command
 

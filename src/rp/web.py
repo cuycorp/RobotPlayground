@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -17,7 +17,7 @@ from rp.checks import Check
 from rp.profile import Role
 from rp.registry import SerialDevice
 from rp.settings import robot_name, tax
-from rp.watch import ArmNow, Watch
+from rp.watch import ArmNow, CameraNow, CameraWatch, Watch
 
 SCREENS = Path(os.environ.get("RP_SCREENS", "/app/screens"))  # built from frontend/ by the Dockerfile
 
@@ -32,7 +32,7 @@ def create_app(root: Path) -> FastAPI:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
     app.middleware("http")(_only_our_own_page)
     state = root / "state"
-    watch = Watch(state)
+    watch, camera_watch = Watch(state), CameraWatch(state)
 
     def robot() -> profile.Profile:
         try:
@@ -47,7 +47,25 @@ def create_app(root: Path) -> FastAPI:
     @app.get("/api/devices")
     def devices() -> dict:
         now = robot()
-        return {"robot": now.name, "arms": [_arm(a) for a in board_order(watch.arms(now))], "others": _others(now)}
+        return {"robot": now.name, "arms": [_arm(a) for a in board_order(watch.arms(now))],
+                "cameras": [_camera(c) for c in camera_watch.cameras(now)], "others": _others(now)}
+
+    @app.post("/api/cameras/{name}/connect", status_code=202)
+    def connect(name: str) -> None:
+        cameras = robot().cameras
+        if name not in cameras:
+            raise HTTPException(404)
+        if not camera_watch.connect(cameras[name]):
+            raise HTTPException(409, "Only a phone can be connected, and only while the app runs with: make app")
+
+    @app.get("/api/cameras/{name}/picture")
+    def picture(name: str) -> Response:
+        """The newest picture. The screen asks again and again, so no connection stays open when the app stops."""
+        jpeg = camera_watch.picture(name)
+        if jpeg is None:
+            raise HTTPException(404, "There is no picture now")
+        # Your room is private: no copy is kept, and another web page cannot show it.
+        return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store", "Cross-Origin-Resource-Policy": "same-origin"})
 
     @app.post("/api/check/{role}", status_code=202)
     def check(role: Role) -> None:
@@ -110,9 +128,14 @@ def _layers(arm: ArmNow) -> dict:
     return {"port": port, "motors": motors, "calibration": calibration}
 
 
+def _camera(now: CameraNow) -> dict:
+    return {"name": now.name, "title": doctor.title(now.name), "source": now.camera and now.camera.source,
+            "device": now.camera and now.camera.device, "command": doctor.command(now.name), "state": asdict(now.state), "has_picture": now.has_picture, "can_connect": now.can_connect}
+
+
 def _entry(entry: history.Entry) -> dict:
-    return {"id": entry.id, "at": entry.at, "role": entry.role, "links": [asdict(c) for c in entry.links], "result": asdict(checks.result(entry.links)),
-            "command": f"make doctor ARM={entry.role}", "text": checks.report(entry.role.title, entry.links)}
+    return {"id": entry.id, "at": entry.at, "title": doctor.title(entry.part), "part": entry.part, "links": [asdict(c) for c in entry.links], "result": asdict(checks.result(entry.links)),
+            "command": doctor.command(entry.part), "text": checks.report(doctor.title(entry.part), entry.links)}
 
 
 def _others(robot: profile.Profile) -> list[dict]:
