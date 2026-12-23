@@ -7,19 +7,29 @@ from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 
-from rp import calibration, checks, motors, registry
+from rp import calibration, checks, history, motors, registry
 from rp.checks import Check
-from rp.profile import Role
+from rp.profile import Profile, Role
 from rp.registry import LocatedArm
+from rp.reservation import reserve
 
 LINKS = ("Cable and USB", "Driver", "Permission", "Identity", "Port free", "Motors and power", "Calibration")
+# While the arms are reserved for us, no rp command can use them: a row with this name is from a moment ago.
+OURSELVES = "rp"
 
 
-def examine(arm: LocatedArm, on_usb: list[str], programs: str | None, files: dict[Role, Path]) -> list[Check]:
+def check_and_keep(robot: Profile, role: Role, programs: str | None, state: Path) -> history.Entry:
+    """Check one arm, alone on its port, and save the result in the history."""
+    with reserve(state) as ours:
+        return history.save(state, role, examine(robot, role, programs, ours))
+
+
+def examine(robot: Profile, role: Role, programs: str | None, ours: bool) -> list[Check]:
     """One result per link. `programs`: who uses the ports on the laptop; None if nobody looked.
-    `files`: the calibration file of each arm."""
+    `ours`: the arms are reserved for this command."""
+    arm = registry.locate(robot, registry.adapters())[role]
     results = []
-    for check in _chain(arm, on_usb, programs, files):
+    for check in _chain(arm, registry.adapters_on_usb(), programs, ours, calibration.files(robot)):
         results.append(check)
         if check.colour != "green":
             break
@@ -27,7 +37,7 @@ def examine(arm: LocatedArm, on_usb: list[str], programs: str | None, files: dic
     return results + waiting
 
 
-def _chain(arm: LocatedArm, on_usb: list[str], programs: str | None, files: dict[Role, Path]) -> Iterator[Check]:
+def _chain(arm: LocatedArm, on_usb: list[str], programs: str | None, ours: bool, files: dict[Role, Path]) -> Iterator[Check]:
     """Lazy: a link is only tested when the one before it passed."""
     if not arm.usb_serial or (not arm.adapter and arm.usb_serial not in on_usb):
         yield replace(checks.board(arm), name=LINKS[0])
@@ -41,6 +51,10 @@ def _chain(arm: LocatedArm, on_usb: list[str], programs: str | None, files: dict
         return
     yield Check(LINKS[1], "green", "Passed", f"{adapter.driver} made {adapter.tty}")
 
+    if not ours:  # do not even open the port: an arm may be moving
+        yield Check(LINKS[2], "red", "Port busy", "not opened: another rp command uses the arms, for example make teleop",
+                    "Wait until it ends, or stop it with Ctrl-C. Then check again")
+        return
     error = motors.open_error(adapter.tty)
     yield _permission(adapter.tty, error)
     yield _identity(arm)
@@ -68,13 +82,13 @@ def _identity(arm: LocatedArm) -> Check:
 
 def _port_free(tty: str, error: int | None, programs: str | None) -> Check:
     rows = [row.split(maxsplit=2) for row in (programs or "").splitlines()]
-    users = [f"{name} (process {pid})" for port, pid, name in rows if port == tty]
+    users = [f"{name} (process {pid})" for port, pid, name in rows if port == tty and name != OURSELVES]
     if users or error == errno.EBUSY:
         who = ", ".join(users) or "a program that locked the port"
         return Check(LINKS[4], "red", "Port busy", f"{tty} is used by {who}", f"Close that program. To see it: fuser -v {tty}")
     if programs is None:
         return Check(LINKS[4], "green", "Opens", "the laptop was not searched for programs that use it; make doctor does that")
-    return Check(LINKS[4], "green", "Passed", f"fuser {tty}: none of your programs uses it")
+    return Check(LINKS[4], "green", "Free", f"fuser {tty}: none of your programs uses it")
 
 
 def _motors(port: str) -> Check:

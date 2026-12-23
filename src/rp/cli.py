@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 from typing import NoReturn
@@ -10,21 +12,25 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from rp import budget, calibration, checks, doctor as chain, profile, registry, session
+from rp import budget, calibration, checks, doctor as chain, profile, registry, session, settings
 from rp.checks import Check
 from rp.profile import Role
+from rp.reservation import reserve
+from rp.settings import robot_name, tax
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, help="RobotPlayground: connect, record, train and show so100-fc.")
 out = Console()
-ROOT = Path(os.environ.get("RP_ROOT", "/app"))
-STATE = ROOT / "state"
-ICON = {"green": "✔", "yellow": "✋", "red": "✘", "grey": "○"}
-ABOUT = {Role.leader: "the arm you move by hand", Role.follower: "the arm that does the work"}
+ROOT = settings.root()
+ICON = checks.ICON
+
+
+def state_folder() -> Path:
+    return ROOT / "state"
 
 
 def state(check: Check) -> str:
     style = "dim" if check.colour == "grey" else check.colour
-    return f"[{style}]{ICON[check.colour]} {check.word}[/]"
+    return f"[{style}]{checks.state(check)}[/]"
 
 
 def load_robot() -> profile.Profile:
@@ -40,14 +46,6 @@ def profile_problem(error: ValueError) -> NoReturn:
     raise typer.Exit(1)
 
 
-def robot_name() -> str:
-    return os.environ.get("RP_ROBOT") or "so100-fc"
-
-
-def tax() -> float:
-    return float(os.environ.get("TAX_PERCENT") or 0)
-
-
 @app.callback()
 def main() -> None:
     """Keeps 'rp status' a sub-command even while there are few commands."""
@@ -59,14 +57,13 @@ def status() -> None:
     robot = load_robot()
     out.print(f"\n[bold]{robot.name}[/bold]   Task: {robot.task.instruction}\n")
 
-    results = [checks.lerobot(), checks.hugging_face(), checks.gpu_prices(STATE), checks.gpu_key(STATE),
-               checks.credits(STATE, tax(), date.today()), checks.run_limit(STATE, tax(), robot.budget.max_run_usd)]
+    results = checks.overview(robot, state_folder(), tax(), date.today())
     table = Table("Part", "State", "Evidence", "Your next step", box=None, pad_edge=False, padding=(0, 3, 0, 0))
     for c in results:
         table.add_row(c.name, state(c), c.evidence, c.next_step)
     out.print(table)
 
-    gpu = budget.load(STATE, budget.GPU_FILE)
+    gpu = budget.load(state_folder(), budget.GPU_FILE)
     if gpu:
         costs = Table("Expected cost", "Lowest", "Highest", box=None, pad_edge=False, padding=(0, 3, 0, 0))
         for step in budget.CUBE_TASK:
@@ -84,7 +81,7 @@ def status() -> None:
 @app.command()
 def balance(dollars: float = typer.Argument(min=0, help="What the billing page of your GPU provider shows")) -> None:
     """Save your GPU credit balance."""
-    budget.save_balance(STATE, dollars, date.today())
+    budget.save_balance(state_folder(), dollars, date.today())
     out.print(f"Saved: ${dollars:.2f}, typed today.")
 
 
@@ -102,7 +99,7 @@ def devices(assign: Role | None = typer.Option(None, help="Save the plugged-in a
     boards = []
     for role, arm in arms.items():
         boards.append(checks.board(arm))
-        show(f"{role.capitalize()}, {ABOUT[role]}", arm.adapter, [boards[-1], checks.motors_not_checked(), checks.calibration_not_checked()])
+        show(role.title, arm.adapter, [boards[-1], checks.motors_not_checked(), checks.calibration_not_checked()])
     free_roles = [role for role, arm in arms.items() if not arm.usb_serial]
     for adapter in registry.without_role(robot, plugged):
         show("Adapter without a role", adapter, [checks.board_without_role(adapter, free_roles)])
@@ -117,8 +114,9 @@ def doctor(arm: Role | None = typer.Option(None, help="Check only this arm")) ->
     robot = load_robot()
     out.print(f"\n[bold]{robot.name}[/bold]")
     failed = False
-    for role, results in examine(robot, [arm] if arm else list(Role)).items():
-        show(f"{role.capitalize()}, {ABOUT[role]}", None, results)
+    for role in [arm] if arm else list(Role):
+        results = chain.check_and_keep(robot, role, port_programs(), state_folder()).links
+        show(role.title, None, results)
         failed = failed or any(c.colour == "red" for c in results)
     out.print()
     if failed:
@@ -135,16 +133,17 @@ def teleop(seconds: float = typer.Option(60, min=0.1, help="Stop by itself after
         out.print(f"\n[yellow]{ICON['yellow']} Not started: choose a step limit[/]", highlight=False)
         out.print(f"Next step: set max_step_degrees of the follower in profiles/{robot_name()}.yaml", highlight=False)
         raise typer.Exit(1)
-    refuse_unless_green(examine(robot, list(Role)))
-    out.print(f"\n[green]{ICON['green']} All checks passed for both arms[/]", highlight=False)
+    with reserved_arms():
+        refuse_unless_green({role: chain.examine(robot, role, port_programs(), ours=True) for role in Role})
+        out.print(f"\n[green]{ICON['green']} All checks passed for both arms[/]", highlight=False)
 
-    leader, follower = session.build(robot, registry.locate(robot, registry.adapters()), calibration.files(robot))
-    out.print(f"The follower copies the leader for {seconds:g} seconds. Step limit: {limit:g} degrees. To stop earlier: Ctrl-C", highlight=False)
-    out.print("At the end the follower goes limp and drops, so finish in a resting pose.")
-    try:
-        report = session.teleoperate(leader, follower, seconds)
-    except (OSError, RuntimeError) as error:
-        connection_lost(error)
+        leader, follower = session.build(robot, registry.locate(robot, registry.adapters()), calibration.files(robot))
+        out.print(f"The follower copies the leader for {seconds:g} seconds. Step limit: {limit:g} degrees. To stop earlier: Ctrl-C", highlight=False)
+        out.print("At the end the follower goes limp and drops, so finish in a resting pose.")
+        try:
+            report = session.teleoperate(leader, follower, seconds)
+        except (OSError, RuntimeError) as error:
+            connection_lost(error)
     out.print(f"\n[green]{ICON['green']} Stopped.[/] Both arms are limp now.", highlight=False)
     out.print(f"{report.steps} steps in {report.seconds:.1f} seconds ({report.steps / report.seconds:.0f} per second), "
               f"{report.limited} of them limited to {limit:g} degrees", highlight=False)
@@ -155,20 +154,21 @@ def calibrate(role: Role) -> None:
     """Record the ruler of one arm: hold it in the middle, then move each joint to both ends."""
     robot = load_robot()
     out.print(f"\n[bold]{robot.name}[/bold]")
-    results = examine(robot, [role])[role]
-    refuse_unless_green({role: results[:-1]})  # the last check is the calibration itself
+    with reserved_arms():
+        results = chain.examine(robot, role, port_programs(), ours=True)
+        refuse_unless_green({role: results[:-1]})  # the last check is the calibration itself
 
-    files = calibration.files(robot)
-    arm = session.build_one(robot, registry.locate(robot, registry.adapters())[role], files)
-    out.print(f"\nCalibrating the {role}. The arm goes limp: hold it. Nothing moves by itself.", highlight=False)
-    try:
-        session.calibrate(arm, files[role])
-    except KeyboardInterrupt:
-        not_calibrated(role, "you stopped it")
-    except ValueError as error:  # LeRobot: a joint was not moved
-        not_calibrated(role, str(error))
-    except (OSError, RuntimeError) as error:
-        connection_lost(error)
+        files = calibration.files(robot)
+        arm = session.build_one(robot, registry.locate(robot, registry.adapters())[role], files)
+        out.print(f"\nCalibrating the {role}. The arm goes limp: hold it. Nothing moves by itself.", highlight=False)
+        try:
+            session.calibrate(arm, files[role])
+        except KeyboardInterrupt:
+            not_calibrated(role, "you stopped it")
+        except ValueError as error:  # LeRobot: a joint was not moved
+            not_calibrated(role, str(error))
+        except (OSError, RuntimeError) as error:
+            connection_lost(error)
     out.print(f"\n[green]{ICON['green']} Saved:[/] {files[role]}", soft_wrap=True, highlight=False)
     out.print("Next step: make doctor", highlight=False)
 
@@ -178,7 +178,7 @@ def refuse_unless_green(results: dict[Role, list[Check]]) -> None:
     if not stopped:
         return
     for role, layers in stopped.items():
-        show(f"{role.capitalize()}, {ABOUT[role]}", None, layers)
+        show(role.title, None, layers)
     out.print(f"\n[red]{ICON['red']} Not started.[/] Nothing moved. Follow the next step above, then try again.", highlight=False)
     raise typer.Exit(1)
 
@@ -196,11 +196,30 @@ def not_calibrated(role: Role, reason: str) -> NoReturn:
     raise typer.Exit(1)
 
 
-def examine(robot: profile.Profile, roles: list[Role]) -> dict[Role, list[Check]]:
-    arms, on_usb = registry.locate(robot, registry.adapters()), registry.adapters_on_usb()
-    programs = os.environ.get("RP_PORT_PROGRAMS")  # make fills it: the container cannot see the laptop's programs
-    files = calibration.files(robot)
-    return {role: chain.examine(arms[role], on_usb, programs, files) for role in roles}
+@app.command()
+def serve() -> None:
+    """The app in your browser, on http://localhost:8000."""
+    import uvicorn
+
+    from rp import web
+
+    # 0.0.0.0 is inside the container. compose.yaml opens the port only for this laptop.
+    uvicorn.run(web.create_app(ROOT), host="0.0.0.0", port=8000, access_log=False)
+
+
+def port_programs() -> str | None:
+    return os.environ.get("RP_PORT_PROGRAMS")  # make fills it: the container cannot see the laptop's programs
+
+
+@contextmanager
+def reserved_arms() -> Iterator[None]:
+    """No other rp command, and not the app, may talk to the motors in the meantime."""
+    with reserve(state_folder()) as ours:
+        if not ours:
+            out.print(f"\n[red]{ICON['red']} Not started: another rp command uses the arms[/]", highlight=False)
+            out.print("Next step: wait until it ends, or stop it with Ctrl-C. Then try again", highlight=False)
+            raise typer.Exit(1)
+        yield
 
 
 def save_role(role: Role, robot: profile.Profile, plugged: list[registry.SerialDevice]) -> None:
@@ -220,11 +239,8 @@ def save_role(role: Role, robot: profile.Profile, plugged: list[registry.SerialD
 
 def show(title: str, adapter: registry.SerialDevice | None, layers: list[Check]) -> None:
     """One arm, line by line. A table would cut the port path in a narrow terminal."""
-    out.print(f"\n[bold]{title}[/bold]")
+    text = checks.report(title, layers, strong=lambda s: f"[bold]{s}[/]", faint=lambda s: f"[dim]{s}[/]", state=state)
+    out.print(f"\n{text}", soft_wrap=True, highlight=False)
     width = max(12, *(len(c.name) for c in layers))
-    for c in layers:
-        out.print(f"  {c.name:<{width}} {state(c)}  [dim]{c.evidence}[/]", soft_wrap=True, highlight=False)
-        if c.next_step:
-            out.print(f"  {'':<{width}} Next step: {c.next_step}", soft_wrap=True, highlight=False)
     if adapter and adapter.port:
         out.print(f"  {'Port':<{width}} {adapter.port}", soft_wrap=True, highlight=False)

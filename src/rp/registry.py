@@ -19,6 +19,7 @@ class SerialDevice:
     port: str | None  # stable path, looked up at every call; None if Linux made none
     tty: str          # follows the plug order: only evidence, never saved
     driver: str = "unknown driver"  # the part of Linux that made the port
+    plug_in: int = 0  # Linux gives a new number at every plug-in, also when the port stays the same
 
 
 class AssignmentRefused(Exception):
@@ -48,7 +49,8 @@ def serial_devices() -> list[SerialDevice]:
         vendor, product, serial = (usb.attributes.asstring(a) for a in ("idVendor", "idProduct", "serial"))
         interface = tty.find_parent("usb", "usb_interface")
         found.append(SerialDevice(f"{vendor}:{product}", serial, stable.get(tty.device_node), tty.device_node,
-                                  interface.driver if interface and interface.driver else "unknown driver"))
+                                  interface.driver if interface and interface.driver else "unknown driver",
+                                  usb.attributes.asint("devnum")))
     return found
 
 

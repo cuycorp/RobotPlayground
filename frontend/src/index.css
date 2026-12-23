@@ -1,0 +1,34 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+
+/* One meaning per colour, everywhere: green = running or ready, red = not running or failed,
+   yellow = needs a step from the user, grey = not checked yet or only for information. */
+@theme {
+  --font-sans: "Inter Variable", sans-serif;
+  --color-background: #f4f6f8;
+  --color-foreground: #191919;
+  --color-card: #ffffff;
+  --color-muted-foreground: #5c6670;
+  --color-border: #dfe4e9;
+  --color-line: #eef1f3;
+  --color-primary: #1f6fc9;
+  --color-primary-foreground: #ffffff;
+  --color-accent: #e9f2fd;
+  --color-accent-foreground: #191919;
+  --color-ring: #1f6fc9;
+  --color-good: #0a7d1c;
+  --color-good-soft: #e2f5e5;
+  --color-bad: #b3261e;
+  --color-bad-soft: #fce6e5;
+  --color-step: #7a5200;
+  --color-step-soft: #fff0c9;
+  --color-quiet: #4c565f;
+  --color-quiet-soft: #eceff2;
+}
+
+@layer base {
+  * { @apply border-border; }
+  body { @apply bg-background text-foreground text-sm; }
+  :focus-visible { @apply outline-2 outline-offset-2 outline-ring; }
+  button:not(:disabled) { cursor: pointer; }
+}

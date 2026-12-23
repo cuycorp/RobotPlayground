@@ -16,6 +16,14 @@ class Role(StrEnum):
     def other(self) -> Role:
         return Role.follower if self is Role.leader else Role.leader
 
+    @property
+    def about(self) -> str:
+        return "the arm you move by hand" if self is Role.leader else "the arm that does the work"
+
+    @property
+    def title(self) -> str:
+        return f"{self.capitalize()}, {self.about}"
+
 
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")  # a typo in the file is an error, not silently ignored

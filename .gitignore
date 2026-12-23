@@ -16,3 +16,6 @@ state/*
 
 # commit commands waiting to be run
 COMMITS.md
+
+frontend/node_modules/
+frontend/dist/

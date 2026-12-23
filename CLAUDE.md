@@ -18,7 +18,7 @@ Local training is a smoke test only (`--steps=10`).
 
 ## Architecture rules
 
-- One Python core; the `rp` CLI and the GUI are both thin clients of it. GUI code holds no robot logic.
+- One Python core; the `rp` CLI and the GUI are both thin clients of it. GUI code holds no robot logic. Every word about a check comes from `src/rp/checks.py`, so the screens and the terminal say the same.
 - The GUI is a **local web app** (FastAPI + React/shadcn) served on `127.0.0.1:8000` from the container; not a desktop app. A **public showcase** of the same frontend (demo mode) is published to GitHub Pages: it holds no keys, no arm control and no GPU buttons, and reads only public Hugging Face data.
 - The GitHub repo is **public**: nothing private goes in commits, recordings or screenshots.
 - LeLab is not used: not run, forked or copied.
@@ -37,7 +37,7 @@ Local training is a smoke test only (`--steps=10`).
 
 ## Commands
 
-The `Makefile` holds short names for these: `make` lists them (`setup`, `build`, `prices`, `status`, `balance USD=50`, `devices`, `assign ROLE=leader`, `doctor`, `calibrate ROLE=leader`, `teleop SECONDS=10`, `test`). Add a target when a slice adds a command, and show the short name to the user.
+The `Makefile` holds short names for these: `make` lists them (`setup`, `build`, `prices`, `status`, `balance USD=50`, `devices`, `assign ROLE=leader`, `doctor`, `calibrate ROLE=leader`, `teleop SECONDS=10`, `app`, `test`). Add a target when a slice adds a command, and show the short name to the user.
 
 - `docker compose run --rm gpu`: read GPU prices into `state/gpu.json` (the two containers share only `state/`, which is gitignored).
 - `docker compose run --rm app rp status`: credits, expected cost, missing keys. `... rp balance <dollars>` saves the balance.
@@ -45,7 +45,10 @@ The `Makefile` holds short names for these: `make` lists them (`setup`, `build`,
 - `make doctor` (`ARM=follower` for one arm): checks 1 to 7 of the connection chain, from the cable to the calibration. It only reads. Use `make`, not `rp doctor` directly: the container cannot see which laptop program uses a port, so the Makefile looks first and passes `RP_PORT_PROGRAMS`.
 - `make calibrate ROLE=leader|follower`: records the ruler of one arm through LeRobot, torque off. The previous file stays as `<name>.<date>.old`. Do not calibrate in the middle of recording a dataset.
 - `make teleop SECONDS=10` (60 without a value): the follower copies the leader. It moves the arm, so the user runs it, not the agent. It starts only if all 7 checks are green for both arms and `max_step_degrees` is set in the profile. At the end the follower goes limp and drops.
-- `docker compose run --rm app pytest -q tests -p no:cacheprovider`: tests. `src/` is mounted, so only dependency changes need `docker compose build`.
+- `make app`: the screens on `http://localhost:8000` (`rp serve`). USB is looked at every second without opening a port. The motors are asked only after a plug-in or a click on Check again. Use `make`, not `docker compose up`: it also writes `state/port_programs` every second (which laptop programs use a port). Without that file no check starts by itself.
+- Everything that talks to the motors first takes `reserve()` (`src/rp/reservation.py`), a file lock in `state/` that works between containers. So the app never disturbs a teleoperation. A new command that opens a port must do the same.
+- Every doctor check, from the terminal or the app, is kept in `state/history.db`.
+- `make test`: pytest for `src/`, Vitest for `frontend/`. `src/` is mounted, so a change there needs only a restart of `make app`; a change in `frontend/` or in the dependencies needs `make build`. For work on the screens: `npm ci` once, then `npm run dev` in `frontend/`, with `make app` running.
 - Provider, GPU and CPU count live only in `gpu/train.yaml`. Costs include `TAX_PERCENT` from `.env`.
 
 ## Environment

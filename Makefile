@@ -5,7 +5,7 @@ ARMS = if programs=$$(sh scripts/port_programs.sh); then set -- -e "RP_PORT_PROG
 	docker compose run --rm "$$@" app
 
 .DEFAULT_GOAL := help
-.PHONY: help setup build prices status balance devices assign doctor calibrate teleop test
+.PHONY: help setup build prices status balance devices assign doctor calibrate teleop app test
 
 help: ## List these commands
 	@awk -F ':.*## ' '/^[a-z]+:.*## / {printf "  make %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -14,7 +14,7 @@ setup: ## First time only: create .env and the folder for the GPU key
 	@mkdir -p ~/.nebius
 	@test -f .env && echo ".env already exists, kept as it is" || cp .env.example .env
 
-build: ## Build the two boxes (app and gpu)
+build: ## Build the two boxes (app and gpu), also after a change in frontend/
 	docker compose build
 
 prices: ## Read the GPU price and save it
@@ -45,5 +45,10 @@ calibrate: ## Record the ruler of one arm: make calibrate ROLE=leader (or follow
 teleop: ## The follower copies the leader: make teleop SECONDS=10
 	@$(ARMS) rp teleop $(if $(SECONDS),--seconds $(SECONDS)) || true
 
-test: ## Run the automatic tests
+app: ## Open the app in your browser: http://localhost:8000 (stop it with Ctrl-C)
+	@echo "In a few seconds, open http://localhost:8000 in your browser. Stop the app with Ctrl-C."
+	@sh scripts/watch_ports.sh docker compose up app || true
+
+test: ## Run the automatic tests of the robot code and of the screens
 	$(APP) pytest -q tests -p no:cacheprovider
+	docker build --quiet --target screens-test .

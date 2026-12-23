@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -10,13 +11,16 @@ from pathlib import Path
 from rp import budget
 from rp.calibration import Ruler
 from rp.motors import Answer
-from rp.profile import Role
-from rp.registry import LocatedArm, SerialDevice
+from rp.profile import Profile, Role
+from rp.registry import ADAPTER_USB_ID, LocatedArm, SerialDevice
 
 
 # The supplies are 5 V, and both arms reported 5.6 to 5.7 V at rest (2026-12-22). These limits leave a margin
 # around that. They are our choice, not limits from the motor's maker.
 LOWEST_VOLTS, HIGHEST_VOLTS = 4.5, 6.0
+
+
+ICON = {"green": "✔", "yellow": "✋", "red": "✘", "grey": "○"}
 
 
 @dataclass(frozen=True)
@@ -26,6 +30,53 @@ class Check:
     word: str
     evidence: str
     next_step: str = ""
+    value: str = ""  # the measured value in a few characters, for a screen
+
+
+def state(check: Check) -> str:
+    return f"{ICON[check.colour]} {check.word}"
+
+
+def report(title: str, layers: list[Check], strong: Callable[[str], str] = str, faint: Callable[[str], str] = str,
+           state: Callable[[Check], str] = state) -> str:
+    """The text of one arm, line by line: the same in the terminal and in the Doctor log."""
+    lines = [strong(title)]
+    width = max(12, *(len(c.name) for c in layers))
+    for c in layers:
+        lines.append(f"  {c.name:<{width}} {state(c)}  {faint(c.evidence)}")
+        if c.next_step:
+            lines.append(f"  {'':<{width}} Next step: {c.next_step}")
+    return "\n".join(lines)
+
+
+def overview(robot: Profile, state: Path, tax: float, today: date) -> list[Check]:
+    """Everything that does not need the arms."""
+    return [lerobot(), hugging_face(), gpu_prices(state), gpu_key(state),
+            credits(state, tax, today), run_limit(state, tax, robot.budget.max_run_usd)]
+
+
+def arm(board: Check, links: list[Check] | None, checking: bool) -> Check:
+    """One verdict for the whole arm. `links`: the last result of the doctor, None if this plug-in was not checked."""
+    if board.colour != "green":
+        return board
+    if checking:
+        return Check("Arm", "grey", "Checking", "the doctor asks the motors now")
+    if links is None:
+        return Check("Arm", "grey", "Not checked yet", "the motors and the calibration were not checked since it was plugged in")
+    return first_problem(links) or Check("Arm", "green", "Ready", "board, motors and calibration are all green")
+
+
+def first_problem(links: list[Check]) -> Check | None:
+    return next((c for c in links if c.colour != "green"), None)
+
+
+def result(links: list[Check]) -> Check:
+    """One line for a check in the history."""
+    return first_problem(links) or Check("Arm", "green", "Passed", f"all {len(links)} checks")
+
+
+def not_checked(name: str) -> Check:
+    return Check(name, "grey", "Not checked yet", "")
 
 
 def lerobot() -> Check:
@@ -118,6 +169,10 @@ def board_without_role(adapter: SerialDevice, free_roles: list[Role]) -> Check:
     return Check("Board", "yellow", "Assign a role", _seen(adapter), step)
 
 
+def not_an_arm(device: SerialDevice) -> Check:
+    return Check("Board", "grey", "Ignored", f"USB id {device.usb_id}, now {device.tty}; the board of an arm has {ADAPTER_USB_ID}")
+
+
 def motors_not_checked() -> Check:
     return Check("Motors", "grey", "Not checked yet", "make doctor asks them")
 
@@ -141,10 +196,11 @@ def motors(answers: list[Answer]) -> Check:
         return Check(name, "red", "Motor missing", evidence, step)
     # The motor with the worst voltage decides: an average would hide one bad cable.
     volts = [a.volts for a in answers]
+    span = f"{min(volts):.1f} V" if min(volts) == max(volts) else f"{min(volts):.1f} to {max(volts):.1f} V"
     if min(volts) < LOWEST_VOLTS or max(volts) > HIGHEST_VOLTS:
         return Check(name, "yellow", "Check the voltage", evidence,
-                     f"Expected {LOWEST_VOLTS} to {HIGHEST_VOLTS} V. Check the power supply and the motor cables")
-    return Check(name, "green", "6 of 6 answer", evidence)
+                     f"Expected {LOWEST_VOLTS} to {HIGHEST_VOLTS} V. Check the power supply and the motor cables", span)
+    return Check(name, "green", "6 of 6 answer", evidence, value=span)
 
 
 def calibration_not_checked() -> Check:

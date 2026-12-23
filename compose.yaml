@@ -1,6 +1,6 @@
 services:
   app:                                    # arms, camera, screens
-    build: { context: ., args: { LEROBOT_VERSION: "${LEROBOT_VERSION:-0.7.0}" } }
+    build: { context: ., args: { LEROBOT_VERSION: "${LEROBOT_VERSION:-0.7.0}" }, target: app }
     environment: [RP_ROBOT, HF_TOKEN, TAX_PERCENT]
     ports: ["127.0.0.1:8000:8000"]        # only this laptop can open the app
     volumes:

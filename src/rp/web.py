@@ -1,0 +1,139 @@
+"""Web module: the modules' answers as JSON, and the screens. It has no robot logic of its own."""
+from __future__ import annotations
+
+import os
+from dataclasses import asdict
+from datetime import date
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from rp import budget, checks, doctor, history, profile, registry
+from rp.checks import Check
+from rp.profile import Role
+from rp.registry import SerialDevice
+from rp.settings import robot_name, tax
+from rp.watch import ArmNow, Watch
+
+SCREENS = Path(os.environ.get("RP_SCREENS", "/app/screens"))  # built from frontend/ by the Dockerfile
+
+
+class WrongProfile(Exception):
+    """The profile file cannot be used. The text says where and why."""
+
+
+def create_app(root: Path) -> FastAPI:
+    app = FastAPI(title="RobotPlayground", docs_url=None, redoc_url=None, openapi_url=None)
+    # Another web page in the same browser can also send requests to localhost. These two refuse it.
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+    app.middleware("http")(_only_our_own_page)
+    state = root / "state"
+    watch = Watch(state)
+
+    def robot() -> profile.Profile:
+        try:
+            return profile.load(root / "profiles", robot_name())
+        except ValueError as error:
+            raise WrongProfile(profile.explain(error)) from error
+
+    @app.exception_handler(WrongProfile)
+    def wrong_profile(_: Request, error: WrongProfile) -> JSONResponse:
+        return JSONResponse({"problem": f"Problem in profiles/{robot_name()}.yaml", "detail": str(error)}, 500)
+
+    @app.get("/api/devices")
+    def devices() -> dict:
+        now = robot()
+        return {"robot": now.name, "arms": [_arm(a) for a in board_order(watch.arms(now))], "others": _others(now)}
+
+    @app.post("/api/check/{role}", status_code=202)
+    def check(role: Role) -> None:
+        watch.check(robot(), role)
+
+    @app.get("/api/status")
+    def status() -> dict:
+        now = robot()
+        return {"robot": now.name, "task": now.task.instruction,
+                "checks": [asdict(c) for c in checks.overview(now, state, tax(), date.today())],
+                "balance": budget.load(state, budget.BALANCE_FILE), "costs": _costs(state)}
+
+    @app.get("/api/history")
+    def earlier() -> list[dict]:
+        return [_entry(e) for e in history.latest(state, 30)]
+
+    @app.get("/api/{unknown:path}")
+    def no_such_address(unknown: str) -> None:
+        raise HTTPException(404)
+
+    if (SCREENS / "assets").exists():
+        app.mount("/assets", StaticFiles(directory=SCREENS / "assets"))
+
+    @app.get("/{tab:path}", response_model=None)
+    def screens(tab: str) -> FileResponse | PlainTextResponse:
+        """Every tab is the same page; the browser picks the screen from the address."""
+        page = SCREENS / "index.html"
+        if not page.exists():
+            return PlainTextResponse("The screens are not built yet. Run: make build", 503)
+        return FileResponse(page, headers={"Cache-Control": "no-cache"})
+
+    return app
+
+
+def board_order(arms: list[ArmNow]) -> list[ArmNow]:
+    """In which order do the arm boards appear on the Devices screen?"""
+    # YOUR DECISION (slice 4). Now: always the leader first, so a board never changes its place.
+    # Another choice: the arm that needs you comes first, for example
+    #   urgent = ["yellow", "red", "grey", "green"]
+    #   return sorted(arms, key=lambda arm: urgent.index(arm.state.colour))
+    return arms
+
+
+async def _only_our_own_page(request: Request, call_next):
+    origin = request.headers.get("origin")
+    if request.method != "GET" and origin and urlsplit(origin).netloc != request.headers.get("host"):
+        return JSONResponse({"problem": "This request came from another web page"}, 403)
+    return await call_next(request)
+
+
+def _arm(arm: ArmNow) -> dict:
+    return {"role": arm.role, "usb_serial": arm.usb_serial, "adapter": arm.adapter and asdict(arm.adapter), "board": asdict(arm.board),
+            "state": asdict(arm.state), "checking": arm.checking, "last": arm.last and _entry(arm.last), "layers": _layers(arm)}
+
+
+def _layers(arm: ArmNow) -> dict:
+    """The rows of the board on the Devices screen. A result only counts while the arm is plugged in."""
+    links = {c.name: c for c in arm.last.links} if arm.last and arm.board.colour == "green" else {}
+    port, motors, calibration = (asdict(links.get(name) or checks.not_checked(name)) for name in doctor.LINKS[-3:])
+    return {"port": port, "motors": motors, "calibration": calibration}
+
+
+def _entry(entry: history.Entry) -> dict:
+    return {"id": entry.id, "at": entry.at, "role": entry.role, "links": [asdict(c) for c in entry.links], "result": asdict(checks.result(entry.links)),
+            "command": f"make doctor ARM={entry.role}", "text": checks.report(entry.role.title, entry.links)}
+
+
+def _others(robot: profile.Profile) -> list[dict]:
+    """Plugged in, but not an arm of this robot. A phone's serial number is private, so it is not sent."""
+    plugged = registry.serial_devices()
+    boards = [d for d in plugged if d.usb_id == registry.ADAPTER_USB_ID]
+    free_roles = [role for role in Role if not robot.arms.of(role).usb_serial]
+    unknown = [_other("Adapter without a role", d, checks.board_without_role(d, free_roles)) for d in registry.without_role(robot, boards)]
+    return unknown + [_other("Other USB device", d, checks.not_an_arm(d)) for d in plugged if d not in boards]
+
+
+def _other(name: str, device: SerialDevice, check: Check) -> dict:
+    return {"name": name, "tty": device.tty, "usb_id": device.usb_id, "state": asdict(check)}
+
+
+def _costs(state: Path) -> dict | None:
+    gpu = budget.load(state, budget.GPU_FILE)
+    if not gpu:
+        return None
+    price = gpu["usd_per_hour"]
+    steps = [(step.name, *budget.cost(step, price, tax())) for step in budget.CUBE_TASK]
+    low, high = budget.total(price, tax())
+    return {"steps": [{"name": name, "low": a, "high": b} for name, a, b in steps], "low": low, "high": high,
+            "gpu": gpu["gpu"], "provider": gpu["provider"], "usd_per_hour": price, "tax_percent": tax()}
