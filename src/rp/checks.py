@@ -329,7 +329,7 @@ def speed(camera: Camera, look: Look) -> Check:
     value = f"{look.per_second:.0f} per second"
     if steady(look, camera.fps):
         return Check("Speed", "green", "Steady", evidence, value=value)
-    step = "Use a USB cable, close other apps on the phone and let it cool down. More light also helps" if camera.source == "phone" else "Use another USB port, and more light"
+    step = "Put the phone and the laptop closer together, close other apps on the phone and let it cool down. More light also helps" if camera.source == "phone" else "Use another USB port, and more light"
     return Check("Speed", "yellow", "Not steady", evidence, step, value)
 
 
