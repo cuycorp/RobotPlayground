@@ -32,6 +32,20 @@ _Avoid_: Second camera
 How far ahead of the follower its next goal may be, measured from where it is now. It limits speed and force, not the final pose.
 _Avoid_: Speed limit, safety limit
 
+## Recording
+
+**Demonstration**:
+One time doing the task by hand with the leader, recorded with the pictures and the poses of both arms. In a dataset it is an *episode*, and the first one is number 1.
+_Avoid_: Take, sample, trajectory
+
+**Session**:
+One start of a teleoperation, a recording or a replay, until both arms are limp again.
+_Avoid_: Run (that is a **Training run**)
+
+**Replay**:
+The follower repeats one **Demonstration** alone. It shows whether the recording is good; no policy is involved.
+_Avoid_: Playback, policy run
+
 ## Training
 
 **Training run**:

@@ -6,7 +6,7 @@ ARMS = if programs=$$(sh scripts/port_programs.sh); then set -- -e "RP_PORT_PROG
 	docker compose run --rm "$$@" app
 
 .DEFAULT_GOAL := help
-.PHONY: help setup build prices status balance devices assign doctor calibrate teleop camera camera-driver app test
+.PHONY: help setup build prices status balance devices assign doctor calibrate teleop record replay camera camera-driver app test
 
 help: ## List these commands
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / {printf "  make %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -45,6 +45,12 @@ calibrate: ## Record the ruler of one arm: make calibrate ROLE=leader (or follow
 
 teleop: ## The follower copies the leader: make teleop SECONDS=10
 	@$(ARMS) rp teleop $(if $(SECONDS),--seconds $(SECONDS)) || true
+
+record: ## Record demonstrations: make record EPISODES=5 (also SECONDS=30 for one, READY=10 between two)
+	@$(ARMS) rp record $(if $(EPISODES),--episodes $(EPISODES)) $(if $(SECONDS),--seconds $(SECONDS)) $(if $(READY),--ready $(READY)) || true
+
+replay: ## The follower repeats a demonstration, alone: make replay EPISODE=1
+	@$(ARMS) rp replay $(or $(EPISODE),1) || true
 
 camera: ## Use your phone as the exterior camera: make camera IP=<address in DroidCam> (or IP=usb)
 	@sh scripts/phone_camera.sh "$(IP)" || true

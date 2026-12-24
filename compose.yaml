@@ -14,6 +14,7 @@ services:
       - "c 166:* rmw"                     # allow serial adapters (the arms)
       - "c 81:* rmw"                      # allow cameras, also the phone
     group_add: ["20", "44"]               # Linux groups: dialout, video
+    stop_grace_period: 30s                # time to let the arms go and close the files of a recording
 
   gpu:                                    # rents and stops machines; cannot see the arms
     build: ./gpu

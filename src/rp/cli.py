@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import NoReturn
@@ -12,8 +13,9 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from rp import budget, calibration, checks, doctor as chain, profile, registry, session, settings
+from rp import budget, calibration, checks, doctor as chain, live, profile, recording, registry, reservation, session, settings
 from rp.checks import Check
+from rp.live import Live
 from rp.profile import Role
 from rp.reservation import reserve
 from rp.settings import robot_name, tax
@@ -22,6 +24,7 @@ app = typer.Typer(no_args_is_help=True, add_completion=False, help="RobotPlaygro
 out = Console()
 ROOT = settings.root()
 ICON = checks.ICON
+CLEAR_THE_TABLE = "Clear the table around the follower, and keep one hand near its power switch."
 
 
 def state_folder() -> Path:
@@ -140,24 +143,163 @@ def teleop(seconds: float = typer.Option(60, min=0.1, help="Stop by itself after
     robot = load_robot()
     out.print(f"\n[bold]{robot.name}[/bold]")
     limit = robot.arms.follower.max_step_degrees
-    if limit is None:
-        out.print(f"\n[yellow]{ICON['yellow']} Not started: choose a step limit[/]", highlight=False)
-        out.print(f"Next step: set max_step_degrees of the follower in profiles/{robot_name()}.yaml", highlight=False)
-        raise typer.Exit(1)
-    with reserved_arms():
-        refuse_unless_green({role: chain.examine(robot, role, port_programs(), ours=True) for role in Role})
-        out.print(f"\n[green]{ICON['green']} All checks passed for both arms[/]", highlight=False)
-
+    with reserved_arms(), Live(state_folder(), "teleop", command=f"make teleop SECONDS={seconds:g}") as now:
+        ready_to_move(robot, now, list(Role))
         leader, follower = session.build(robot, registry.locate(robot, registry.adapters()), calibration.files(robot))
+        out.print(CLEAR_THE_TABLE)
         out.print(f"The follower copies the leader for {seconds:g} seconds. Step limit: {limit:g} degrees. To stop earlier: Ctrl-C", highlight=False)
         out.print("At the end the follower goes limp and drops, so finish in a resting pose.")
         try:
-            report = session.teleoperate(leader, follower, seconds)
+            report = session.teleoperate(leader, follower, seconds, now)
         except (OSError, RuntimeError) as error:
-            connection_lost(error)
+            end(now, checks.interrupted("Teleoperation", str(error).strip() or type(error).__name__))
+        now.end(checks.moved(report.steps, report.seconds, report.limited, limit))
     out.print(f"\n[green]{ICON['green']} Stopped.[/] Both arms are limp now.", highlight=False)
-    out.print(f"{report.steps} steps in {report.seconds:.1f} seconds ({report.steps / report.seconds:.0f} per second), "
-              f"{report.limited} of them limited to {limit:g} degrees", highlight=False)
+    out.print(checks.moved(report.steps, report.seconds, report.limited, limit).evidence, highlight=False)
+
+
+@app.command()
+def record(episodes: int = typer.Option(5, min=1, help="How many demonstrations to add"),
+           seconds: float = typer.Option(recording.EPISODE_SECONDS, min=0.1, help="Longest time of one demonstration"),
+           ready: float = typer.Option(recording.READY_SECONDS, min=0, help="Time before each one, to put the cube back"),
+           task: str | None = typer.Option(None, help="The task in one sentence. Without it: the task of the profile")) -> None:
+    """Record demonstrations: you move the leader, the follower does the task, the camera looks."""
+    robot = load_robot()
+    dataset, sentence = robot.task.dataset, task or robot.task.instruction
+    out.print(f"\n[bold]{robot.name}[/bold]   Task: {sentence}", highlight=False)
+    out.print("Getting ready. LeRobot needs about 15 seconds to load.")
+    installed = [name for name, camera in robot.cameras.items() if camera]
+    with reserved_arms(), Live(state_folder(), "record", task=sentence, dataset=dataset, episodes=episodes, episode=None, done=0,
+                               command=f"make record EPISODES={episodes} SECONDS={seconds:g} READY={ready:g}") as now:
+        if not installed:
+            refuse(now, checks.no_camera(profile_file()))
+        with reserved_cameras(installed) as ours:
+            ready_to_move(robot, now, list(Role), ours)
+            root = recording.folder(dataset)
+            if (disk := checks.disk(root)).colour != "green":
+                refuse(now, disk)
+            leader, follower = session.build(robot, registry.locate(robot, registry.adapters()), calibration.files(robot), with_cameras=True)
+            try:
+                target = recording.open_dataset(dataset, root, follower, robot.cameras[installed[0]].fps, sentence)
+            except recording.Damaged as found:
+                refuse(now, checks.dataset_damaged(found))
+            except ValueError as difference:
+                refuse(now, checks.dataset_differs(dataset, str(difference)))
+            out.print(f"Saving to {dataset}. It has {target.num_episodes} demonstrations; this session adds {episodes}.", highlight=False)
+            out.print(CLEAR_THE_TABLE)
+            out.print("Keys: → start or finish, ← redo this one, Esc stop. You can also use the buttons on http://localhost:8000/session")
+            out.print("At the end the follower goes limp and drops, so finish in a resting pose.\n")
+            try:
+                with keys(now), announced(now):
+                    saved = recording.record(leader, follower, target, now, sentence, episodes, seconds, ready)
+            except recording.TooSlow as problem:
+                end(now, checks.too_slow(problem, len(problem.saved)))
+            except recording.Interrupted as problem:
+                end(now, checks.interrupted("Recording", problem, len(problem.saved)))
+            end(now, checks.recorded(saved, episodes, dataset))
+
+
+@app.command()
+def replay(episode: int = typer.Argument(1, min=1, help="Which demonstration; the first one is 1"),
+           yes: bool = typer.Option(False, "--yes", help="Do not ask before the arm moves")) -> None:
+    """The follower repeats one recorded demonstration, alone."""
+    robot = load_robot()
+    dataset = robot.task.dataset
+    out.print(f"\n[bold]{robot.name}[/bold]   Replay of episode {episode} of {dataset}", highlight=False)
+    with reserved_arms(), Live(state_folder(), "replay", dataset=dataset, episode=episode, command=f"make replay EPISODE={episode}") as now:
+        root = recording.folder(dataset)
+        try:
+            count = len(recording.lengths(root))
+        except recording.Damaged as found:
+            refuse(now, checks.dataset_damaged(found))
+        if episode > count:
+            refuse(now, checks.no_episode(episode, count))
+        ready_to_move(robot, now, [Role.follower])
+        movement = session.demonstration(dataset, root, episode)
+        follower = session.build_one(robot, registry.locate(robot, registry.adapters())[Role.follower], calibration.files(robot))
+        out.print("The follower moves alone. Clear the table around it, put the cube where it was, and keep a hand near the power switch.")
+        out.print("To stop: Ctrl-C. At the end the follower goes limp and drops.")
+        if not yes and not typer.confirm("Start?"):
+            raise typer.Exit(1)
+        try:
+            result = session.replay(follower, movement, now)
+        except (OSError, RuntimeError) as error:
+            end(now, checks.interrupted("Replay", str(error).strip() or type(error).__name__))
+        end(now, checks.replayed(episode, result.steps, result.of, result.worst))
+
+
+def profile_file() -> str:
+    return f"profiles/{robot_name()}.yaml"
+
+
+def ready_to_move(robot: profile.Profile, now: Live, roles: list[Role], cameras: dict[str, bool] | None = None) -> None:
+    """Stops here unless the step limit is set and every check of these arms and cameras is green."""
+    if robot.arms.follower.max_step_degrees is None:
+        refuse(now, checks.no_step_limit(profile_file()))
+    results = {role.title: chain.examine(robot, role, port_programs(), ours=True) for role in roles}
+    for name, ours in (cameras or {}).items():
+        results[chain.title(name)] = chain.examine_camera(robot.cameras[name], os.environ.get("RP_PHONE"), ours)
+    refuse_unless_green(results, now)
+    out.print(f"\n[green]{ICON['green']} All checks passed[/]", highlight=False)
+
+
+def refuse(now: Live, check: Check) -> NoReturn:
+    now.end(check)
+    out.print(f"\n[{check.colour}]{ICON[check.colour]} Not started: {check.word.lower()}[/]", highlight=False)
+    out.print(check.evidence, markup=False, highlight=False)
+    out.print(f"Next step: {check.next_step}", markup=False, highlight=False)
+    raise typer.Exit(1)
+
+
+def end(now: Live, check: Check) -> None:
+    """The last words of a session. The arms are limp already."""
+    now.end(check)
+    out.print(f"\n{state(check)}  {check.evidence}", highlight=False)
+    if check.next_step:
+        out.print(f"Next step: {check.next_step}", markup=False, highlight=False)
+    if check.colour == "red":
+        raise typer.Exit(1)
+
+
+@contextmanager
+def keys(now: Live) -> Iterator[None]:
+    """The same keys as lerobot-record. Without a keyboard (the app started us) nothing happens."""
+    from lerobot.utils.keyboard_input import TerminalKeyListener
+
+    def pressed(key: str) -> None:
+        button = {"right": live.START if now.phase() == "ready" else live.FINISH, "left": live.REDO, "esc": live.STOP}.get(key)
+        if button:
+            now.press(button)
+
+    listener = TerminalKeyListener(pressed)
+    listener.start()
+    try:
+        yield
+    finally:
+        listener.stop()
+
+
+@contextmanager
+def announced(now: Live) -> Iterator[None]:
+    """Prints every change of the phase. `now` calls it from the loop, so it must be quick."""
+    def changed(facts: dict) -> None:
+        for episode in facts["saved"][len(printed):]:
+            printed.append(episode)
+            check = Check(**episode["check"])
+            out.print(f"  {state(check)}  {check.value}, {check.evidence}", soft_wrap=True, highlight=False)
+            if check.next_step:
+                out.print(f"    {check.next_step}", highlight=False)
+        if facts["phase"] == "ready":
+            out.print(f"Episode {facts['episode']} ({facts['done'] + 1} of {facts['episodes']}): get ready, {facts['limit']:g} seconds. → starts now", highlight=False)
+        if facts["phase"] == "recording":
+            out.print(f"  [bold]Recording[/bold], up to {facts['limit']:g} seconds. → finish, ← redo", highlight=False)
+
+    printed: list[dict] = []
+    now.when_it_changes = changed
+    try:
+        yield
+    finally:
+        now.when_it_changes = None
 
 
 @app.command()
@@ -167,7 +309,7 @@ def calibrate(role: Role) -> None:
     out.print(f"\n[bold]{robot.name}[/bold]")
     with reserved_arms():
         results = chain.examine(robot, role, port_programs(), ours=True)
-        refuse_unless_green({role: results[:-1]})  # the last check is the calibration itself
+        refuse_unless_green({role.title: results[:-1]})  # the last check is the calibration itself
 
         files = calibration.files(robot)
         arm = session.build_one(robot, registry.locate(robot, registry.adapters())[role], files)
@@ -184,20 +326,25 @@ def calibrate(role: Role) -> None:
     out.print("Next step: make doctor", highlight=False)
 
 
-def refuse_unless_green(results: dict[Role, list[Check]]) -> None:
-    stopped = {role: layers for role, layers in results.items() if any(c.colour != "green" for c in layers)}
+def refuse_unless_green(results: dict[str, list[Check]], now: Live | None = None) -> None:
+    stopped = {title: layers for title, layers in results.items() if any(c.colour != "green" for c in layers)}
     if not stopped:
         return
-    for role, layers in stopped.items():
-        show(role.title, None, layers)
+    if now:
+        title, layers = next(iter(stopped.items()))
+        problem = checks.first_problem(layers)
+        now.end(replace(problem, name=title, evidence=f"{problem.name}: {problem.evidence}"))
+    for title, layers in stopped.items():
+        show(title, None, layers)
     out.print(f"\n[red]{ICON['red']} Not started.[/] Nothing moved. Follow the next step above, then try again.", highlight=False)
     raise typer.Exit(1)
 
 
 def connection_lost(error: Exception) -> NoReturn:
-    out.print(f"\n[red]{ICON['red']} Connection lost[/]", highlight=False)
-    out.print(str(error).strip() or type(error).__name__, markup=False, highlight=False)
-    out.print("Next step: if an arm still holds its pose, support it and switch off its power. Then: make doctor", highlight=False)
+    check = checks.interrupted("Calibration", str(error).strip() or type(error).__name__)
+    out.print(f"\n{state(check)}", highlight=False)
+    out.print(check.evidence, markup=False, highlight=False)
+    out.print(f"Next step: {check.next_step}", highlight=False)
     raise typer.Exit(1)
 
 
@@ -231,6 +378,16 @@ def reserved_arms() -> Iterator[None]:
             out.print("Next step: wait until it ends, or stop it with Ctrl-C. Then try again", highlight=False)
             raise typer.Exit(1)
         yield
+
+
+@contextmanager
+def reserved_cameras(names: list[str]) -> Iterator[dict[str, bool]]:
+    """For each camera: is it ours? The app lets go of it when we ask."""
+    if not names:
+        yield {}
+        return
+    with reserve(state_folder(), reservation.camera(names[0])) as ours, reserved_cameras(names[1:]) as others:
+        yield {names[0]: ours, **others}
 
 
 def save_role(role: Role, robot: profile.Profile, plugged: list[registry.SerialDevice]) -> None:

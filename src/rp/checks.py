@@ -4,10 +4,12 @@ from __future__ import annotations
 import errno
 import importlib.metadata
 import os
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from rp import budget
 from rp.calibration import Ruler
@@ -16,12 +18,16 @@ from rp.motors import Answer
 from rp.profile import Camera, Profile, Role
 from rp.registry import ADAPTER_USB_ID, LocatedArm, SerialDevice
 
+if TYPE_CHECKING:
+    from rp.recording import Episode
 
 # The supplies are 5 V, and both arms reported 5.6 to 5.7 V at rest (2026-12-22). These limits leave a margin
 # around that. They are our choice, not limits from the motor's maker.
 LOWEST_VOLTS, HIGHEST_VOLTS = 4.5, 6.0
 # Mean brightness, 0 to 255. A dark room is above this; a covered lens or a locked phone is below.
 BLACK = 8
+LONGEST_WAIT = 0.2  # seconds without a new picture
+MOST_REPEATED = 0.25  # part of the frames that may show an old picture. At 25 pictures per second it is about 0.17
 
 
 ICON = {"green": "✔", "yellow": "✋", "red": "✘", "grey": "○"}
@@ -337,7 +343,100 @@ def steady(look: Look, wanted: int) -> bool:
     """Is this picture good enough to record a demonstration?"""
     # YOUR DECISION (slice 5). Now: at most 10% too slow, and never more than 200 ms without a picture.
     # Stricter: cleaner recordings, but the check is yellow more often. Looser: the arm may move 200 ms without being seen.
-    return look.per_second >= 0.9 * wanted and look.longest_wait <= 0.2
+    return look.per_second >= 0.9 * wanted and look.longest_wait <= LONGEST_WAIT
+
+
+# Sessions
+
+FREE_GB = 5  # 50 demonstrations need well below 1 GB; a full disk would damage the dataset
+LAGGING = 5  # percent of the joint's range
+
+
+def disk(folder: Path) -> Check:
+    """`folder`: where the datasets are. It may not exist yet."""
+    while not folder.exists():
+        folder = folder.parent
+    free = shutil.disk_usage(folder).free / 1e9
+    evidence = f"{free:.0f} GB free, {FREE_GB} GB needed"
+    if free < FREE_GB:
+        return Check("Disk", "red", "Full", evidence, "Delete files that you do not need. docker system df shows what Docker uses")
+    return Check("Disk", "green", "Enough", evidence, value=f"{free:.0f} GB free")
+
+
+def joint(name: str, gap: float) -> Check:
+    evidence = f"{gap:.0f}% of its range between leader and follower"
+    if gap > LAGGING:
+        return Check(name, "red", "Lagging", evidence, value=f"{gap:.0f}%")
+    return Check(name, "green", "Follows", evidence, value=f"{gap:.0f}%")
+
+
+def episode(e: Episode) -> Check:
+    """Is this demonstration complete? It is saved in any case."""
+    evidence = (f"{e.frames} frames, {e.per_second:.1f} per second. The camera had no new picture in {e.repeated} of them, "
+                f"longest wait {e.longest_wait * 1000:.0f} ms")
+    value = f"{e.seconds:.1f} s"
+    if e.per_second < 0.95 * e.fps or e.longest_wait > LONGEST_WAIT or e.repeated > MOST_REPEATED * e.frames:
+        return Check(f"Episode {e.number}", "yellow", "Look at it", evidence, "Pictures are missing. Replay it; if it looks wrong, record one more", value)
+    return Check(f"Episode {e.number}", "green", "Complete", evidence, value=value)
+
+
+def recorded(saved: list[Episode], wanted: int, dataset: str) -> Check:
+    evidence = f"{len(saved)} of {wanted} demonstrations saved in {dataset}"
+    if not saved:
+        return Check("Recording", "grey", "Nothing saved", "you stopped before the first demonstration was finished", "Start again when you are ready")
+    if len(saved) < wanted:
+        return Check("Recording", "green", "Stopped", evidence, "Record again to add more. Or replay one")
+    return Check("Recording", "green", "Finished", evidence, "Replay one, with the cube in the same place as in that demonstration")
+
+
+def interrupted(name: str, error: object, saved: int = 0) -> Check:
+    kept = f" The {saved} demonstrations before it are saved." if saved else ""
+    return Check(name, "red", "Connection lost", f"{error}.{kept}",
+                 "If an arm still holds its pose, support it and switch off its power. Then: make doctor")
+
+
+def too_slow(error: object, saved: int) -> Check:
+    return Check("Recording", "red", "Laptop too slow", f"{error}. {saved} demonstrations of this session are saved", "Close other programs, above all browser windows. Then record again")
+
+
+def replayed(number: int, steps: int, of: int, worst: dict[str, float]) -> Check:
+    if steps < of:
+        return Check("Replay", "green", "Stopped", f"{steps} of {of} steps of episode {number}")
+    motor, most = max(worst.items(), key=lambda item: item[1])
+    unit = "%" if motor.startswith("gripper") else " degrees"
+    return Check("Replay", "green", "Finished", f"all {of} steps of episode {number}. Largest distance to the recorded pose: {most:.1f}{unit} at {motor.removesuffix('.pos')}",
+                 "Did the cube move as in the recording? If not, the cube or the base of the arm is in another place: mark both with tape")
+
+
+def moved(steps: int, seconds: float, limited: int, limit: float) -> Check:
+    return Check("Teleoperation", "green", "Stopped", f"{steps} steps in {seconds:.1f} seconds ({steps / seconds:.0f} per second), {limited} of them limited to {limit:g} degrees")
+
+
+def no_step_limit(file: str) -> Check:
+    return Check("Step limit", "yellow", "Choose a step limit", "max_step_degrees of the follower is empty", f"Set max_step_degrees of the follower in {file}")
+
+
+def no_camera(file: str) -> Check:
+    return Check("Camera", "yellow", "Add a camera", "every camera in the profile is empty, and the policy learns from pictures", f"Fill in the exterior camera in {file}")
+
+
+def dataset_damaged(found: object) -> Check:
+    return Check("Dataset", "red", "Damaged", str(found), "A recording was cut off. Rename this folder, then record again. Your other datasets are not touched")
+
+
+def dataset_differs(dataset: str, difference: str) -> Check:
+    return Check("Dataset", "red", "Other settings", f"{dataset}: {difference}",
+                 "New and old demonstrations would not fit together. Undo the change in the profile, or choose another dataset name there")
+
+
+def no_episode(number: int, count: int) -> Check:
+    if not count:
+        return Check("Episode", "yellow", "Record first", "no demonstration is recorded yet", "make record")
+    return Check("Episode", "red", "Not found", f"episode {number} does not exist", f"Choose a number from 1 to {count}")
+
+
+def broke_off(last_lines: str) -> Check:
+    return Check("Session", "red", "Did not start", last_lines or "it gave no reason", "Run the command in the terminal to see everything it says")
 
 
 def _seen(adapter: SerialDevice) -> str:

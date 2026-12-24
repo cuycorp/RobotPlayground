@@ -1,6 +1,6 @@
 import { CircleCheck, CircleX, Hand, Info, RefreshCw, type LucideIcon } from 'lucide-react'
 import { cn } from 'cn'
-import type { ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { useCheckArm, type Check, type Colour, type Role } from '@/lib/api'
 
@@ -91,6 +91,21 @@ export function CheckButton({ role, checking, first = false }: { role: Role; che
       {busy ? 'Checking' : 'Check again'}
     </Button>
     </>
+  )
+}
+
+/** Asks for the next picture as soon as the last one is shown. */
+export function LivePicture({ name, title }: { name: string; title: string }) {
+  const [count, setCount] = useState(0)
+  const timer = useRef<number>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+  const next = (wait: number) => {
+    clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setCount((n) => n + 1), wait)
+  }
+  return (
+    <img src={`/api/cameras/${name}/picture?n=${count}`} alt={`Live picture of the ${title.toLowerCase()}`} width={640} height={480}
+      onLoad={() => next(10)} onError={() => next(500)} className="my-2 h-auto w-full rounded-md bg-background" />
   )
 }
 

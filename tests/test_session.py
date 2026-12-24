@@ -1,5 +1,6 @@
 """rp teleop and rp calibrate, tested as a user types them. The arms are made up; `bench` comes from test_doctor."""
 import os
+from types import SimpleNamespace
 
 import pytest
 from test_devices import FOLLOWER, LEADER, path_of
@@ -25,8 +26,10 @@ class FakeBus:
         self.is_connected = False
         self.log.append(f"{self.role} released" if disable_torque else f"{self.role} port closed")
 
-    def sync_read(self, register, normalize, num_retry):
-        assert (register, normalize) == ("Present_Position", False)
+    def sync_read(self, register, normalize=True, num_retry=0):
+        assert register == "Present_Position"
+        if normalize:
+            return {name: 5.0 for name in NAMES}
         return {name: 2000 + i for i, name in enumerate(NAMES)}
 
     def write(self, register, motor, value, normalize, num_retry):
@@ -40,7 +43,8 @@ class FakeArm:
 
     def __init__(self, role, log, position):
         self.role, self.log, self.position, self.bus = role, log, position, FakeBus(role, log)
-        self.calibration = {"old": "ruler"}
+        self.calibration = {name: SimpleNamespace(range_min=0, range_max=4095) for name in NAMES}
+        self.config = SimpleNamespace(num_read_retries=2)
         self.sent, self.breaks = [], None
 
     @property

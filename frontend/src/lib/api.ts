@@ -68,6 +68,54 @@ export interface Status {
   } | null
 }
 
+export interface Joint {
+  motor: string
+  number: number
+  name: string
+  leader: number // percent of the follower's range
+  follower: number
+  check: Check
+}
+
+export type Kind = 'teleop' | 'record' | 'replay'
+export type Phase = 'checking' | 'ready' | 'recording' | 'saving' | 'clearing' | 'moving' | 'replaying'
+export type SessionButton = 'start' | 'finish' | 'redo' | 'stop'
+
+export interface Running {
+  id: string
+  kind: Kind
+  phase: Phase
+  seconds: number
+  limit: number | null
+  joints: Joint[]
+  command: string
+  episode?: number | null
+  episodes?: number
+  done?: number
+  task?: string
+}
+
+export interface SessionNow {
+  task: string
+  dataset: string
+  starting: boolean
+  running: Running | null
+  result: Check | null
+  saved: { number: number; check: Check }[] // in the running session, or in the last one
+  episodes: number[] | null // seconds of each one on disk; null while they are recorded
+  problem: Check | null
+  disk: Check
+  defaults: { episode_seconds: number; ready_seconds: number }
+}
+
+export interface Wish {
+  kind: Kind
+  seconds?: number
+  ready?: number
+  episodes?: number
+  episode?: number
+}
+
 export const ARM_NAME: Record<Role, string> = { leader: 'Leader arm', follower: 'Follower arm' }
 
 /** A short name for a line in the history. */
@@ -99,6 +147,25 @@ export const useDevices = () =>
 export const useStatus = () => useQuery({ queryKey: ['status'], queryFn: () => ask<Status>('/api/status'), refetchInterval: 60_000 })
 
 export const useHistory = () => useQuery({ queryKey: ['history'], queryFn: () => ask<Entry[]>('/api/history'), refetchInterval: 2000 })
+
+export const useSession = () =>
+  useQuery({ queryKey: ['session'], queryFn: () => ask<SessionNow>('/api/session', { signal: AbortSignal.timeout(3000) }), refetchInterval: (query) => (query.state.data?.running ? 250 : 1000) })
+
+export function useStartSession() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (wish: Wish) => ask<null>('/api/session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(wish) }),
+    onSettled: () => client.invalidateQueries({ queryKey: ['session'] }),
+  })
+}
+
+export function usePressButton() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (button: SessionButton) => ask<null>(`/api/session/${button}`, { method: 'POST' }),
+    onSettled: () => client.invalidateQueries({ queryKey: ['session'] }),
+  })
+}
 
 export function useConnectCamera() {
   const client = useQueryClient()

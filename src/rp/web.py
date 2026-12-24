@@ -2,22 +2,26 @@
 from __future__ import annotations
 
 import os
+from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from rp import budget, checks, doctor, history, profile, registry
+from rp import budget, checks, doctor, history, live, profile, recording, registry
 from rp.checks import Check
+from rp.launcher import Launcher
 from rp.profile import Role
 from rp.registry import SerialDevice
 from rp.settings import robot_name, tax
-from rp.watch import ArmNow, CameraNow, CameraWatch, Watch
+from rp.watch import ArmNow, CameraNow, CameraWatch, Watch, port_programs
 
 SCREENS = Path(os.environ.get("RP_SCREENS", "/app/screens"))  # built from frontend/ by the Dockerfile
 
@@ -26,12 +30,37 @@ class WrongProfile(Exception):
     """The profile file cannot be used. The text says where and why."""
 
 
+class Wish(BaseModel):
+    """What the Session screen asks for. It becomes the same rp command that a user would type."""
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["teleop", "record", "replay"]
+    seconds: float = Field(recording.EPISODE_SECONDS, ge=1, le=600)
+    ready: float = Field(recording.READY_SECONDS, ge=0, le=300)
+    episodes: int = Field(5, ge=1, le=100)
+    episode: int = Field(1, ge=1)
+
+    def arguments(self) -> list[str]:
+        if self.kind == "replay":
+            return ["replay", str(self.episode), "--yes"]  # the screen asked already
+        seconds = ["--seconds", f"{self.seconds:g}"]
+        if self.kind == "teleop":
+            return ["teleop", *seconds]
+        return ["record", "--episodes", str(self.episodes), *seconds, "--ready", f"{self.ready:g}"]
+
+
 def create_app(root: Path) -> FastAPI:
-    app = FastAPI(title="RobotPlayground", docs_url=None, redoc_url=None, openapi_url=None)
+    state = root / "state"
+    launcher = Launcher(state)
+
+    @asynccontextmanager
+    async def until_the_end(_: FastAPI):
+        yield
+        launcher.close()  # the arms go limp before the container ends
+
+    app = FastAPI(title="RobotPlayground", docs_url=None, redoc_url=None, openapi_url=None, lifespan=until_the_end)
     # Another web page in the same browser can also send requests to localhost. These two refuse it.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
     app.middleware("http")(_only_our_own_page)
-    state = root / "state"
     watch, camera_watch = Watch(state), CameraWatch(state)
 
     def robot() -> profile.Profile:
@@ -61,11 +90,34 @@ def create_app(root: Path) -> FastAPI:
     @app.get("/api/cameras/{name}/picture")
     def picture(name: str) -> Response:
         """The newest picture. The screen asks again and again, so no connection stays open when the app stops."""
-        jpeg = camera_watch.picture(name)
+        jpeg = live.picture(state, name) or camera_watch.picture(name)  # a recording has the camera for itself
         if jpeg is None:
             raise HTTPException(404, "There is no picture now")
         # Your room is private: no copy is kept, and another web page cannot show it.
         return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store", "Cross-Origin-Resource-Policy": "same-origin"})
+
+    @app.get("/api/session")
+    def session() -> dict:
+        """What runs now, how the last one ended, and what can be replayed."""
+        now = robot()
+        news = live.read(state)
+        running = news if news and news["phase"] != live.ENDED else None
+        return {"task": now.task.instruction, "dataset": now.task.dataset, "starting": launcher.starting(), "running": running,
+                "result": None if launcher.starting() or running else launcher.problem() or (news and news["result"]),
+                "saved": news["saved"] if news else [], "disk": asdict(checks.disk(recording.folder(now.task.dataset))),
+                **_episodes(now.task.dataset, bool(running)), "defaults": {"episode_seconds": recording.EPISODE_SECONDS, "ready_seconds": recording.READY_SECONDS}}
+
+    @app.post("/api/session", status_code=202)
+    def start(wish: Wish) -> None:
+        if port_programs(state) is None:  # otherwise another program may be moving the arm
+            raise HTTPException(409, "The laptop is not searched for programs that use the arms. Start the app with: make app")
+        if not launcher.start(wish.arguments()):
+            raise HTTPException(409, "A session runs already. Stop it first")
+
+    @app.post("/api/session/{button}", status_code=202)
+    def press(button: Literal["start", "finish", "redo", "stop"]) -> None:
+        if not live.press(state, button):
+            raise HTTPException(409, "No session runs now")
 
     @app.post("/api/check/{role}", status_code=202)
     def check(role: Role) -> None:
@@ -136,6 +188,16 @@ def _camera(now: CameraNow) -> dict:
 def _entry(entry: history.Entry) -> dict:
     return {"id": entry.id, "at": entry.at, "title": doctor.title(entry.part), "part": entry.part, "links": [asdict(c) for c in entry.links], "result": asdict(checks.result(entry.links)),
             "command": doctor.command(entry.part), "text": checks.report(doctor.title(entry.part), entry.links)}
+
+
+def _episodes(dataset: str, running: bool) -> dict:
+    """The demonstrations on disk. While one is recorded the files are open and cannot be read."""
+    if running:
+        return {"episodes": None, "problem": None}
+    try:
+        return {"episodes": [round(seconds, 1) for seconds in recording.lengths(recording.folder(dataset))], "problem": None}
+    except recording.Damaged as found:
+        return {"episodes": [], "problem": asdict(checks.dataset_damaged(found))}
 
 
 def _others(robot: profile.Profile) -> list[dict]:

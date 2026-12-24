@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { App } from '@/App'
-import type { Arm, Camera, Check, Colour, Role } from '@/lib/api'
+import type { Arm, Camera, Check, Colour, Role, SessionNow } from '@/lib/api'
 
 const check = (name: string, colour: Colour, word: string, next_step = ''): Check => ({ name, colour, word, next_step, evidence: `evidence of ${name}`, value: '' })
 const CHAIN = ['Cable and USB', 'Driver', 'Permission', 'Identity', 'Port free', 'Motors and power', 'Calibration']
@@ -31,17 +31,26 @@ const NO_WRIST = camera('wrist', check('Camera', 'grey', 'Not installed'), null)
 let arms: Arm[]
 let cameras: Camera[]
 let answers: boolean
+let session: SessionNow
+let wishes: unknown[]
 const posted: string[] = []
 
 beforeEach(() => {
   arms = [arm('leader'), arm('follower')]
   cameras = [camera('exterior', LIVE), NO_WRIST]
   answers = true
+  wishes = []
+  session = {
+    task: 'Put the cube in the box', dataset: 'cuycorp/so100_cube_in_box', starting: false, running: null, result: null, saved: [], episodes: [], problem: null,
+    disk: check('Disk', 'green', 'Enough'), defaults: { episode_seconds: 30, ready_seconds: 10 },
+  }
   posted.length = 0
   vi.stubGlobal('fetch', async (address: string, init?: RequestInit) => {
     if (!answers) throw new TypeError('Failed to fetch')
     if (init?.method === 'POST') posted.push(address)
+    if (init?.body) wishes.push(JSON.parse(String(init.body)))
     const body = address === '/api/devices' ? { robot: 'so100-fc', arms, cameras, others: [] }
+      : address === '/api/session' && !init?.method ? session
       : address === '/api/history' ? arms.map((a) => a.last)
       : address === '/api/status' ? { robot: 'so100-fc', task: 'Put the cube in the box', checks: [check('Hugging Face', 'yellow', 'Add token', 'Put HF_TOKEN in .env')], balance: null, costs: null }
       : null
@@ -185,4 +194,81 @@ test('Connect asks for the camera, and is only there without a picture', async (
   await vi.waitFor(() => expect(posted).toEqual(['/api/cameras/exterior/connect']))
   cameras = [camera('exterior', check('Picture', 'grey', 'Connecting')), NO_WRIST]
   expect((await within(panel).findByRole('button', { name: 'Connecting' }, { timeout: 2000 })).hasAttribute('disabled')).toBe(true)
+})
+
+// The Session screen
+
+const RECORDING: SessionNow['running'] = {
+  id: 'a', kind: 'record', phase: 'recording', seconds: 17.2, limit: 30, episode: 3, episodes: 5, done: 2, task: 'Put the cube in the box', command: 'make record EPISODES=5 SECONDS=30 READY=10',
+  joints: [
+    { motor: 'elbow_flex', number: 3, name: 'Elbow', leader: 61, follower: 60, check: { ...check('Elbow', 'green', 'Follows'), value: '1%' } },
+    { motor: 'gripper', number: 6, name: 'Gripper', leader: 48, follower: 40, check: { ...check('Gripper', 'red', 'Lagging'), value: '8%' } },
+  ],
+}
+const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+const startButton = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Start' })
+
+test('recording starts with the numbers on the screen and shows the command', async () => {
+  open('/session')
+  await board('Ready?')
+  fireEvent.change(screen.getByLabelText('Demonstrations to add'), { target: { value: '3' } })
+  screen.getByText('make record EPISODES=3 SECONDS=30 READY=10')
+  await vi.waitFor(() => expect(startButton().disabled).toBe(false))
+  press('Start')
+  await vi.waitFor(() => expect(wishes).toEqual([{ kind: 'record', episodes: 3, seconds: 30, ready: 10 }]))
+})
+
+test('nothing can start while something is not ready', async () => {
+  cameras = [camera('exterior', { ...check('Speed', 'yellow', 'Not steady', 'Put the phone and the laptop closer together'), value: '640 x 480' }), NO_WRIST]
+  open('/session')
+  const panel = await board('Ready?')
+  await within(panel).findByText('Put the phone and the laptop closer together')
+  expectChip(panel, 'yellow', 'Not steady')
+  expect(startButton().disabled).toBe(true)
+  press('Teleoperate move only') // moving needs no camera
+  expect(startButton().disabled).toBe(false)
+})
+
+test('a recording shows the time, the joints and its buttons', async () => {
+  session = { ...session, running: RECORDING, episodes: null }
+  open('/session')
+  const now = await board('Recording session')
+  expectChip(now, 'green', 'Recording')
+  within(now).getByText('17 of 30 s')
+  screen.getByText('make record EPISODES=5 SECONDS=30 READY=10')
+  within(now).getByText('(3 of 5 in this session)')
+  const joints = await board('Does the follower copy the leader?')
+  expectChip(joints, 'green', 'Follows')
+  expectChip(joints, 'red', 'Lagging')
+  within(joints).getByRole('img', { name: 'Follower at 40%, leader at 48%' })
+  await screen.findByRole('img', LIVE_PICTURE)
+  press('Finish episode')
+  await vi.waitFor(() => expect(posted).toEqual(['/api/session/finish']))
+})
+
+test('a replay needs a recording and a clear table', async () => {
+  open('/session')
+  await board('Ready?')
+  press('Replay repeat an episode')
+  expect(startButton().disabled).toBe(true)
+  cleanup()
+  session = { ...session, episodes: [12.3, 14.1] }
+  open('/session')
+  await board('Ready?')
+  press('Replay repeat an episode')
+  screen.getByText('14.1 s')
+  expect(startButton().disabled).toBe(true)
+  fireEvent.click(screen.getByRole('checkbox'))
+  await vi.waitFor(() => expect(startButton().disabled).toBe(false))
+  press('Start')
+  await vi.waitFor(() => expect(wishes).toEqual([{ kind: 'replay', episode: 2 }]))
+})
+
+test('the last session says how it ended', async () => {
+  session = { ...session, result: check('Recording', 'red', 'Connection lost', 'switch off its power'), saved: [{ number: 1, check: check('Episode 1', 'yellow', 'Look at it') }] }
+  open('/session')
+  const result = await board('How the last session ended')
+  expectChip(result, 'red', 'Connection lost')
+  within(result).getByText('switch off its power')
+  expectChip(await board('Saved in this session'), 'yellow', 'Look at it')
 })

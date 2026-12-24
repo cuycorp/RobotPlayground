@@ -1,9 +1,8 @@
 import { Bot, Camera, CircleHelp, Cpu, Fingerprint, Gauge, Hand, Plug, Ruler, ScanSearch, Settings, Smartphone, Stethoscope, Video, Zap } from 'lucide-react'
-import { CheckButton, Chip, Loading, NextStep, Panel, ProblemBox, Row, Tag } from '@/components/parts'
+import { CheckButton, Chip, LivePicture, Loading, NextStep, Panel, ProblemBox, Row, Tag } from '@/components/parts'
 import { Button } from '@/components/ui/button'
 import { ARM_NAME, useCheckArm, useConnectCamera, useDevices, type Arm, type Devices as Answer } from '@/lib/api'
 import { when } from '@/lib/format'
-import { useEffect, useRef, useState } from 'react'
 
 export function Devices() {
   const { data, error } = useDevices()
@@ -86,21 +85,6 @@ function ConnectButton({ name, connecting = false }: { name: string; connecting?
       {connect.error && <span role="alert" className="text-xs text-bad">Not connected: {connect.error.message}</span>}
       <Button size="sm" disabled={busy} onClick={() => connect.mutate(name)}><Video />{busy ? 'Connecting' : 'Connect'}</Button>
     </>
-  )
-}
-
-/** Asks for the next picture as soon as the last one is shown. */
-function LivePicture({ name, title }: { name: string; title: string }) {
-  const [count, setCount] = useState(0)
-  const timer = useRef<number>(undefined)
-  useEffect(() => () => clearTimeout(timer.current), [])
-  const next = (wait: number) => {
-    clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setCount((n) => n + 1), wait)
-  }
-  return (
-    <img src={`/api/cameras/${name}/picture?n=${count}`} alt={`Live picture of the ${title.toLowerCase()}`} width={640} height={480}
-      onLoad={() => next(10)} onError={() => next(500)} className="my-2 h-auto w-full rounded-md bg-background" />
   )
 }
 

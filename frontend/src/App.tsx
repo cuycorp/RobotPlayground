@@ -6,12 +6,13 @@ import { useDevices, useStatus, type Arm, type Colour } from '@/lib/api'
 import { usd } from '@/lib/format'
 import { Devices } from '@/screens/Devices'
 import { DoctorLog } from '@/screens/DoctorLog'
+import { Session } from '@/screens/Session'
 import { Start } from '@/screens/Start'
 
 const TABS: { icon: LucideIcon; name: string; to?: string; slice?: number }[] = [
   { icon: House, name: 'Start', to: '/' },
   { icon: Usb, name: 'Devices', to: '/devices' },
-  { icon: Play, name: 'Session', slice: 6 },
+  { icon: Play, name: 'Session', to: '/session' },
   { icon: Database, name: 'Data', slice: 7 },
   { icon: ClipboardList, name: 'Training plan', slice: 8 },
   { icon: GraduationCap, name: 'Train', slice: 8 },
@@ -44,6 +45,7 @@ export function App() {
         <Routes>
           <Route path="/" element={<Start />} />
           <Route path="/devices" element={<Devices />} />
+          <Route path="/session" element={<Session />} />
           <Route path="/doctor" element={<DoctorLog />} />
           <Route path="*" element={<p>There is no such page. Choose a tab above.</p>} />
         </Routes>

@@ -22,7 +22,7 @@ Local training is limited to a **smoke test**: `--steps=10 --policy.device=cpu`,
 
 Run inside the project container and confirm flags with `--help`; `--dataset.*` names below exist in 0.7.0, where `--dataset.no_stamp=true` keeps the dataset name without a date. Connection paths come from the [so-arm-connect](../so-arm-connect/SKILL.md) skill.
 
-Record:
+Record, in this project: `make record EPISODES=5`, then `make replay EPISODE=1` (`src/rp/recording.py`). The raw LeRobot command, for comparison:
 ```bash
 lerobot-record \
   --robot.type=so100_follower --robot.port=<follower by-id> --robot.id=so100-fc \
