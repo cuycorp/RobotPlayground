@@ -20,6 +20,10 @@ _Avoid_: Type, side
 The ruler that turns the raw numbers of an **Arm**'s motors into joint angles. It is kept in the motors and in a file, and is not a position to return to.
 _Avoid_: Home position, reset
 
+**Joint limit**:
+How far one joint can turn, in degrees. The *measured* limit comes from the **Calibration** of that **Arm**; the *model* limit comes from the 3D model and is approximate.
+_Avoid_: Range, step limit (that is about speed)
+
 **Exterior camera**:
 The camera that sees the whole table. Today it is the user's phone.
 _Avoid_: Webcam, main camera

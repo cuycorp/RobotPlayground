@@ -8,6 +8,7 @@ docs/report/v3/build/
 docs/report/v4/build/
 docs/report/v5/build/
 docs/report/v6/build/
+docs/report/v7/build/
 
 # your balance and last known prices
 state/*

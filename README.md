@@ -24,6 +24,7 @@ People who learn robot learning at home: they have a leader and a follower SO-10
 | Share the dataset | Send the demonstrations to the Hugging Face Hub | Planned, slice 7 |
 | Train on a rented GPU | You approve a plan with time and cost first. The machine is switched off at the end | Planned, slice 8 |
 | Run the policy on the arm | On the laptop, or on a rented GPU if the laptop is too slow | Planned, slice 9 |
+| Know the arm | A 3D view with the parts pulled apart, the motors and sensors, and how far each joint can turn | Planned, slice 12 |
 | Try it without risk | A 3D twin of the arm in the browser, and a public demo site | Planned, slices 10 and 11 |
 
 The first task is **put the cube in the box**: record it, train the policy ACT on it, and watch the arm do it alone.
@@ -100,10 +101,11 @@ One Python core does the work. The `rp` command and the web app only show what i
 | GPU | Rent a machine, train, switch it off | `gpu/` | Reads prices. Training comes in slice 8 |
 | Hub | Send and fetch datasets and policies | | Planned, slice 7 |
 | Remote | The policy runs on a rented GPU, the laptop moves the arm | | Planned, slice 9 |
+| Arm specs | What is the arm made of, and how far can each joint move? | | Planned, slice 12 |
 | Sim | The 3D twin | | Planned, slice 10 |
 | Live site | A public demo without control of the real arms | | Planned, slice 11 |
 
-The settings of the robot are in one file, [`profiles/so100-fc.yaml`](profiles/so100-fc.yaml). The full plan is in the [project definition](docs/RobotPlayground_Project_Definition_v6.pdf), and the words of the project are in the [glossary](GLOSSARY.md).
+The settings of the robot are in one file, [`profiles/so100-fc.yaml`](profiles/so100-fc.yaml). The full plan is in the [project definition](docs/RobotPlayground_Project_Definition_v7.pdf), and the words of the project are in the [glossary](GLOSSARY.md).
 
 ## 4. Quick start
 

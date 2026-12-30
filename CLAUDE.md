@@ -1,6 +1,6 @@
 # RobotPlayground
 
-A thin, transparent layer over LeRobot for two SO-100 arms (leader + follower) and cameras. The robot is named **`so100-fc`** in profiles, calibration ids, the app and commands. It provides device profiles keyed by USB serial, a `rp doctor` that shows where a connection breaks, and one-command hops to the Hugging Face Hub, a rented GPU (Nebius first) and a MuJoCo twin. The full definition, technology stack, comparisons and roadmap are in `docs/RobotPlayground_Project_Definition_v6.pdf` (v1 to v5 are superseded; source in `docs/report/v6/`). Existing versions are never modified; a change means a new version: see `.claude/rules/project-definition-pdf.md`.
+A thin, transparent layer over LeRobot for two SO-100 arms (leader + follower) and cameras. The robot is named **`so100-fc`** in profiles, calibration ids, the app and commands. It provides device profiles keyed by USB serial, a `rp doctor` that shows where a connection breaks, and one-command hops to the Hugging Face Hub, a rented GPU (Nebius first) and a MuJoCo twin. The full definition, technology stack, comparisons and roadmap are in `docs/RobotPlayground_Project_Definition_v7.pdf` (v1 to v6 are superseded; source in `docs/report/v7/`). Existing versions are never modified; a change means a new version: see `.claude/rules/project-definition-pdf.md`.
 
 The first task is **put the cube in the box**: dataset `cuycorp/so100_cube_in_box` (public), policy ACT, `cuycorp/act_so100_cube_in_box`. This project stands alone; it does not depend on the user's other robotics repos.
 
@@ -73,7 +73,7 @@ The `Makefile` holds short names for these: `make` lists them (`setup`, `build`,
 
 ## GUI rules
 
-- Eight tabs: Start, Devices, Session, Data, Training plan, Train, Sim, Doctor log; plus the public Live site.
+- Nine tabs: Start, Devices, Arm specs, Session, Data, Training plan, Train, Sim, Doctor log; plus the public Live site.
 - Status colours mean one thing everywhere: **green** = running/ready, **red** = not running/not connected/failed, **yellow** = needs a step from the user (e.g. a missing key). Always pair colour with an icon and a word.
 - Label before code: say what a thing is and what it is for, then its value; technical ids (`1a86:55d3`) go last, as tags.
 
@@ -81,7 +81,7 @@ The `Makefile` holds short names for these: `make` lists them (`setup`, `build`,
 
 Build one vertical slice at a time, test it with the user and the connected arms, and start the next only when it passes. Keep diagnosis and implementation steps in separate sections of any document.
 
-0 Docker + `.env` base -> 1 see the arms -> 2 talk to motors -> 3 first teleop -> 4 Devices + Doctor log screens -> 5 phone camera -> 6 record -> 7 Hub -> 8 training -> 9 run the policy -> 10 MuJoCo twin -> 11 live site (10 and 11 any time after 4). Details, expected results and failure tables are in Part B of the v6 PDF.
+0 Docker + `.env` base -> 1 see the arms -> 2 talk to motors -> 3 first teleop -> 4 Devices + Doctor log screens -> 5 phone camera -> 6 record -> 7 Hub -> 8 training -> 9 run the policy -> 10 MuJoCo twin -> 11 live site -> 12 arm specs (10, 11 and 12 any time after 4; 12 is best before 10, they share the 3D shapes). Details, expected results and failure tables are in Part B of the v7 PDF.
 
 ## Agent skills
 
