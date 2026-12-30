@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { App } from '@/App'
-import type { Arm, Camera, Check, Colour, Role, SessionNow } from '@/lib/api'
+import type { Arm, ArmSpecs, Camera, Check, Colour, Role, SessionNow } from '@/lib/api'
 
 const check = (name: string, colour: Colour, word: string, next_step = ''): Check => ({ name, colour, word, next_step, evidence: `evidence of ${name}`, value: '' })
 const CHAIN = ['Cable and USB', 'Driver', 'Permission', 'Identity', 'Port free', 'Motors and power', 'Calibration']
@@ -28,10 +28,25 @@ const camera = (name: string, state: Check, device: string | null = '/dev/video2
 const LIVE = { ...check('Camera', 'green', 'Live'), value: '640 x 480 · 30 per second' }
 const NO_WRIST = camera('wrist', check('Camera', 'grey', 'Not installed'), null)
 
+/** Two joints are enough: one that was measured, and one that never is. */
+const specsOf = (role: Role, degrees: number): ArmSpecs => ({
+  role, type: 'so100', calibration: check('Calibration', 'green', 'Found'),
+  limits: [
+    { number: 1, motor: 'shoulder_pan', name: 'Base turn', moves: 'Turns the whole arm', model: 220, measured: degrees, check: check('Base turn', 'green', 'Measured') },
+    { number: 5, motor: 'wrist_roll', name: 'Wrist turn', moves: 'Turns the gripper', model: 320, measured: null, check: check('Wrist turn', 'grey', 'Not measured') },
+  ],
+  spec: {
+    name: 'SO-100', facts: [{ name: 'Motor', value: 'Feetech STS3215', about: 'A servo', source: 'maker' }], sensors: [{ name: 'Smallest step', value: '0.09°', about: '4096 steps', source: 'maker' }],
+    parts: [{ name: 'Base', shape: 'Base', motor: 'shoulder_pan', motor_shape: 'Base_Motor', at: [0, 0, 0], turn: [1, 0, 0, 0], axis: [0, 0, 1], pose: 0, apart: [0, 0, 0], motor_apart: [0.1, 0, 0] }],
+    sources: { maker: 'the specification of the maker' },
+  },
+})
+
 let arms: Arm[]
 let cameras: Camera[]
 let answers: boolean
 let session: SessionNow
+let specs: ArmSpecs[]
 let wishes: unknown[]
 const posted: string[] = []
 
@@ -44,6 +59,7 @@ beforeEach(() => {
     task: 'Put the cube in the box', dataset: 'cuycorp/so100_cube_in_box', starting: false, running: null, result: null, saved: [], episodes: [], problem: null,
     disk: check('Disk', 'green', 'Enough'), defaults: { episode_seconds: 30, ready_seconds: 10 },
   }
+  specs = [specsOf('leader', 182), specsOf('follower', 258)]
   posted.length = 0
   vi.stubGlobal('fetch', async (address: string, init?: RequestInit) => {
     if (!answers) throw new TypeError('Failed to fetch')
@@ -51,6 +67,7 @@ beforeEach(() => {
     if (init?.body) wishes.push(JSON.parse(String(init.body)))
     const body = address === '/api/devices' ? { robot: 'so100-fc', arms, cameras, others: [] }
       : address === '/api/session' && !init?.method ? session
+      : address === '/api/specs' ? { arms: specs }
       : address === '/api/history' ? arms.map((a) => a.last)
       : address === '/api/status' ? { robot: 'so100-fc', task: 'Put the cube in the box', checks: [check('Hugging Face', 'yellow', 'Add token', 'Put HF_TOKEN in .env')], balance: null, costs: null }
       : null
@@ -271,4 +288,40 @@ test('the last session says how it ended', async () => {
   expectChip(result, 'red', 'Connection lost')
   within(result).getByText('switch off its power')
   expectChip(await board('Saved in this session'), 'yellow', 'Look at it')
+})
+
+// The Arm specs screen
+
+test('the arm specs show the limits of the chosen arm', async () => {
+  open('/specs')
+  const limits = await board('How far each joint can turn')
+  within(limits).getByText('182°')
+  expectChip(limits, 'green', 'Measured')
+  expectChip(limits, 'grey', 'Not measured')
+  press('Follower')
+  within(limits).getByText('258°')
+  expect(within(limits).queryByText('182°')).toBeNull()
+})
+
+test('a click on a joint shows its motor, also after switching the arm', async () => {
+  open('/specs')
+  const limits = await board('How far each joint can turn')
+  fireEvent.click(within(limits).getByRole('button', { name: /Wrist turn/ }))
+  const chosen = await board('Selected: motor 5, wrist turn')
+  within(chosen).getByText('Feetech STS3215')
+  within(chosen).getByText('evidence of Wrist turn')
+  press('Follower')
+  await board('Selected: motor 5, wrist turn')
+})
+
+test('an arm without a calibration shows the next step', async () => {
+  specs = [{ ...specsOf('leader', 0), calibration: check('Calibration', 'yellow', 'Calibrate now', 'make calibrate ROLE=leader') }, specsOf('follower', 258)]
+  open('/specs')
+  within(await board('How far each joint can turn')).getByText('make calibrate ROLE=leader')
+})
+
+test('without 3D drawing the screen says so and the limits still work', async () => {
+  open('/specs') // this test browser has no WebGL
+  await within(await board('SO-100, 3D view')).findByText(/chrome:\/\/gpu/, {}, { timeout: 5000 })
+  within(await board('How far each joint can turn')).getByText('182°')
 })

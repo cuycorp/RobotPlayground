@@ -233,6 +233,36 @@ def calibration(role: Role, held: Ruler, own: Ruler | None, other: Ruler | None,
     return Check("Calibration", "green", "Matches", f"the motors hold the same numbers as {file}")
 
 
+def calibration_file(role: Role, own: Ruler | None, file: Path, damage: str = "") -> Check:
+    """Is there a file to read the joint limits from? It does not ask the motors."""
+    if own is None:
+        return Check("Calibration file", "yellow", "Calibrate now", damage or f"there is no file {file}", f"make calibrate ROLE={role}")
+    return Check("Calibration file", "green", "Found", f"read from {file}")
+
+
+def joint_limit(joint: str, model: tuple[float, float], measured: int | None, full_turn: bool, role: Role) -> Check:
+    """How far one joint turned during the calibration, beside the two ends in the 3D model. All in degrees."""
+    total = round(model[1] - model[0])
+    in_model = f"3D model: {total}°, from {model[0]:g}° to {model[1]:g}°"
+    if full_turn:
+        return Check(joint, "grey", "Not measured", f"{in_model}. LeRobot saves a full turn for this joint. That is normal; the cable is what limits it")
+    if measured is None:
+        return Check(joint, "grey", "Not measured", f"{in_model}. There is no measurement in the calibration file")
+    evidence = f"Calibration: {measured}°. {in_model}"
+    if too_small(measured, total):
+        return Check(joint, "yellow", "Turns too little", evidence,
+                     f"With the power off, can you move it to both ends by hand? Then make calibrate ROLE={role}, but not in the middle of a dataset", f"{measured}°")
+    return Check(joint, "green", "Measured", evidence, value=f"{measured}°")
+
+
+def too_small(measured: int, model: int) -> bool:
+    """Did this joint turn so little that the calibration may have missed an end of the joint?"""
+    # YOUR DECISION (slice 12). Now: less than 80% of the 3D model. The base of the leader is the closest one:
+    # 182 of 220 degrees is 83%. A limit of 85% would make it yellow.
+    # Another choice: compare with the same joint of the other arm, because both are the same type.
+    return measured < 0.8 * model
+
+
 def camera(links: list[Check]) -> Check:
     """One verdict for the whole camera."""
     if problem := first_problem(links):

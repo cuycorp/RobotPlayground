@@ -24,7 +24,7 @@ People who learn robot learning at home: they have a leader and a follower SO-10
 | Share the dataset | Send the demonstrations to the Hugging Face Hub | Planned, slice 7 |
 | Train on a rented GPU | You approve a plan with time and cost first. The machine is switched off at the end | Planned, slice 8 |
 | Run the policy on the arm | On the laptop, or on a rented GPU if the laptop is too slow | Planned, slice 9 |
-| Know the arm | A 3D view with the parts pulled apart, the motors and sensors, and how far each joint can turn | Planned, slice 12 |
+| Know the arm | A 3D view with the parts pulled apart, the motors and sensors, and how far each joint can turn | Works |
 | Try it without risk | A 3D twin of the arm in the browser, and a public demo site | Planned, slices 10 and 11 |
 
 The first task is **put the cube in the box**: record it, train the policy ACT on it, and watch the arm do it alone.
@@ -87,7 +87,8 @@ One Python core does the work. The `rp` command and the web app only show what i
 | GPU rental | SkyPilot 0.15, Nebius first | Reads GPU prices now, rents machines later. The provider is one line in `gpu/train.yaml` | Prices only |
 | Sharing | Hugging Face Hub | Home of datasets and policies | Planned, slice 7 |
 | Policy and charts | ACT, Trackio | Learn the task, and show the progress of the training | Planned, slice 8 |
-| Simulator | MuJoCo in the browser, Three.js | The 3D twin of the arm | Planned, slice 10 |
+| 3D drawing | Three.js, shapes from MuJoCo Menagerie | The arm on the screen Arm specs, whole or with its parts apart | In use |
+| Simulator | MuJoCo in the browser | The 3D twin of the arm | Planned, slice 10 |
 
 ### Modules
 
@@ -97,11 +98,11 @@ One Python core does the work. The `rp` command and the web app only show what i
 | Doctor | Where does the connection break? | `src/rp/doctor.py`, `checks.py`, `motors.py`, `calibration.py`, `cameras.py`, `history.py` | Works |
 | Session | Teleoperation, recording and replay | `src/rp/session.py`, `recording.py`, `live.py`, `launcher.py`, `reservation.py` | Works |
 | Budget | How much credit is left, and what will the task cost? | `src/rp/budget.py` | Credits and estimates work. The training plan comes in slice 8 |
-| Web app | The screens Start, Devices, Session and Doctor log | `src/rp/web.py`, `watch.py`, `frontend/` | Works. More screens come with their slices |
+| Web app | The screens Start, Devices, Arm specs, Session and Doctor log | `src/rp/web.py`, `watch.py`, `frontend/` | Works. More screens come with their slices |
 | GPU | Rent a machine, train, switch it off | `gpu/` | Reads prices. Training comes in slice 8 |
 | Hub | Send and fetch datasets and policies | | Planned, slice 7 |
 | Remote | The policy runs on a rented GPU, the laptop moves the arm | | Planned, slice 9 |
-| Arm specs | What is the arm made of, and how far can each joint move? | | Planned, slice 12 |
+| Arm specs | What is the arm made of, and how far can each joint move? | `src/rp/specs.py`, `src/rp/arms/so100.yaml` | Works |
 | Sim | The 3D twin | | Planned, slice 10 |
 | Live site | A public demo without control of the real arms | | Planned, slice 11 |
 

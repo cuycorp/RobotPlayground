@@ -13,7 +13,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from rp import budget, calibration, checks, doctor as chain, live, profile, recording, registry, reservation, session, settings
+from rp import budget, calibration, checks, doctor as chain, live, profile, recording, registry, reservation, session, settings, specs as arm_specs
 from rp.checks import Check
 from rp.live import Live
 from rp.profile import Role
@@ -135,6 +135,36 @@ def doctor(arm: Role | None = typer.Option(None, help="Check only this arm"),
     out.print()
     if failed:
         raise typer.Exit(1)
+
+
+@app.command()
+def specs() -> None:
+    """What each arm is made of, and how far its joints can turn. Reads files only, so the arms can be unplugged."""
+    robot = load_robot()
+    try:
+        arms = arm_specs.compare(robot)
+    except arm_specs.WrongSpec as error:
+        out.print(f"[red]{ICON['red']} {error.problem}[/]", highlight=False)
+        out.print(str(error), markup=False, highlight=False)
+        raise typer.Exit(1)
+    except ValueError as error:
+        profile_problem(error)
+    out.print(f"\n[bold]{robot.name}[/bold]")
+    for arm in arms:
+        show(arm.role.title, None, [arm.calibration])
+        table = Table("Joint", "This arm", "3D model", "State", "Technical name", box=None, pad_edge=False, padding=(0, 3, 0, 0))
+        for limit in arm.limits:
+            table.add_row(f"  {limit.number}. {limit.joint.name}", limit.check.value or "–", f"{limit.model}°", state(limit.check), limit.joint.motor)
+        out.print(table)
+        for limit in arm.limits:
+            if limit.check.next_step:
+                out.print(f"  {limit.joint.name}: {limit.check.next_step}", soft_wrap=True, highlight=False)
+    for name, spec in {arm.spec.name: arm.spec for arm in arms}.items():
+        out.print(f"\n[bold]The motors of an {name}[/bold]")
+        for fact in [*spec.facts, *spec.sensors]:
+            out.print(f"  {fact.name:<14} {fact.value}  [dim]{fact.about}[/]", soft_wrap=True, highlight=False)
+        out.print("\n[dim]Sources: " + "; ".join(spec.sources.values()) + "[/]", soft_wrap=True, highlight=False)
+    out.print("[dim]The limits of the 3D model are approximate. No limit knows about the table.[/]\n")
 
 
 @app.command()

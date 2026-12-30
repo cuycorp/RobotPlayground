@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from rp import budget, checks, doctor, history, live, profile, recording, registry
+from rp import budget, checks, doctor, history, live, profile, recording, registry, specs
 from rp.checks import Check
 from rp.launcher import Launcher
 from rp.profile import Role
@@ -72,6 +72,10 @@ def create_app(root: Path) -> FastAPI:
     @app.exception_handler(WrongProfile)
     def wrong_profile(_: Request, error: WrongProfile) -> JSONResponse:
         return JSONResponse({"problem": f"Problem in profiles/{robot_name()}.yaml", "detail": str(error)}, 500)
+
+    @app.exception_handler(specs.WrongSpec)
+    def wrong_spec(_: Request, error: specs.WrongSpec) -> JSONResponse:
+        return JSONResponse({"problem": error.problem, "detail": str(error)}, 500)
 
     @app.get("/api/devices")
     def devices() -> dict:
@@ -130,6 +134,14 @@ def create_app(root: Path) -> FastAPI:
                 "checks": [asdict(c) for c in checks.overview(now, state, tax(), date.today())],
                 "balance": budget.load(state, budget.BALANCE_FILE), "costs": _costs(state)}
 
+    @app.get("/api/specs")
+    def arm_specs() -> dict:
+        now = robot()
+        try:
+            return {"arms": [_specs(arm) for arm in specs.compare(now)]}
+        except ValueError as error:
+            raise WrongProfile(profile.explain(error)) from error
+
     @app.get("/api/history")
     def earlier() -> list[dict]:
         return [_entry(e) for e in history.latest(state, 30)]
@@ -178,6 +190,12 @@ def _layers(arm: ArmNow) -> dict:
     links = {c.name: c for c in arm.last.links} if arm.last and arm.board.colour == "green" else {}
     port, motors, calibration = (asdict(links.get(name) or checks.not_checked(name)) for name in doctor.LINKS[-3:])
     return {"port": port, "motors": motors, "calibration": calibration}
+
+
+def _specs(arm: specs.ArmSpecs) -> dict:
+    limits = [{"number": limit.number, **limit.joint.model_dump(include={"motor", "name", "moves"}), "model": limit.model,
+               "measured": limit.measured, "check": asdict(limit.check)} for limit in arm.limits]
+    return {"role": arm.role, "type": arm.type, "spec": arm.spec.model_dump(exclude={"joints"}), "calibration": asdict(arm.calibration), "limits": limits}
 
 
 def _camera(now: CameraNow) -> dict:

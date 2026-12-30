@@ -1,0 +1,55 @@
+# What an SO-100 arm is made of. Another type of arm is another file in this folder.
+# Every value names its source. The sources are at the end.
+name: SO-100
+
+facts:                                 # the motor: the same one in all six joints
+  - {name: Motor, value: "Feetech STS3215, the 7.4 V type", about: "Motor, gears, sensor and a small computer in one case", source: build_guide}
+  - {name: Supply, value: "5 V", about: "The motor may have up to 7.4 V. The SO-100 uses 5 V", source: build_guide}
+  - {name: "Force, at 6 V", value: "16.5 kg·cm at most", about: "At 5 V a little less. For steady work the maker gives 4 kg·cm", source: maker}
+  - {name: "Speed, at 6 V", value: "42 turns per minute", about: "Without load. At 5 V a little slower", source: maker}
+  # Read the label on one motor and correct this line if yours is different.
+  - {name: Gears, value: "1 : 345", about: "The usual version, to check on your label. In the leader the gears are taken out, so your hand can move it", source: build_guide}
+
+sensors:
+  - {name: Angle sensor, value: "magnetic, inside the motor", about: "The position of the joint. Used by every movement and recording", source: maker}
+  - {name: Smallest step, value: "0.09°", about: "One turn has 4096 steps", source: maker}
+  - {name: Voltage, value: "inside the motor", about: "The doctor uses it: is the power on?", source: maker}
+  - {name: Also reports, value: "speed, load, current, heat", about: "Not used yet. Load is an estimate, not a measured force", source: maker}
+
+# In the order of the motors, 1 to 6. `model` is the two ends in the 3D model, in degrees; its authors call it approximate.
+# `full_turn`: LeRobot saves a full turn for this joint and does not ask you to move it to its ends.
+joints:
+  - {motor: shoulder_pan, name: Base turn, moves: "Turns the whole arm left and right", model: [-110, 110], source: model}
+  - {motor: shoulder_lift, name: Shoulder, moves: "Lifts the upper arm", model: [-190, 10], source: model}
+  - {motor: elbow_flex, name: Elbow, moves: "Bends the forearm", model: [-10, 180], source: model}
+  - {motor: wrist_flex, name: Wrist bend, moves: "Bends the wrist up and down", model: [-95, 95], source: model}
+  - {motor: wrist_roll, name: Wrist turn, moves: "Turns the gripper", model: [-160, 160], source: model, full_turn: true}
+  - {motor: gripper, name: Gripper, moves: "Opens and closes the moving jaw", model: [-10, 100], source: model}
+
+# The 3D view. Shapes, `at`, `turn` and `axis` come from the source `model`; `pose` and `apart` are our choice.
+# Each part hangs on the part above it in this list.
+#   motor       the motor that sits in this part
+#   at, turn    its place on the part before it: metres, and a rotation as [w, x, y, z]
+#   axis, pose  the line it turns around, and how many degrees it is turned in the picture
+#   apart       where it goes when the parts are pulled apart, in metres: [left of the arm, back, up]. Correct these if a part floats in the wrong place
+#   motor_apart the same for its motor, seen from the pulled-out part
+parts:
+  - {name: Base, shape: Base, motor: shoulder_pan, motor_shape: Base_Motor, at: [0, 0, 0], turn: [1, 0, 0, 0],
+     axis: [0, 0, 1], pose: 0, apart: [0, 0, 0], motor_apart: [0.08, 0, 0]}
+  - {name: Shoulder, shape: Rotation_Pitch, motor: shoulder_lift, motor_shape: Rotation_Pitch_Motor, at: [0, -0.0452, 0.0165], turn: [0.7071, 0.7071, 0, 0],
+     axis: [0, 1, 0], pose: 0, apart: [0, 0, 0.06], motor_apart: [0.08, 0, 0]}
+  - {name: Upper arm, shape: Upper_Arm, motor: elbow_flex, motor_shape: Upper_Arm_Motor, at: [0, 0.1025, 0.0306], turn: [0.7071, 0.7071, 0, 0],
+     axis: [1, 0, 0], pose: -90, apart: [0, 0, 0.13], motor_apart: [0.08, 0, 0]}
+  - {name: Forearm, shape: Lower_Arm, motor: wrist_flex, motor_shape: Lower_Arm_Motor, at: [0, 0.11257, 0.028], turn: [0.7071, -0.7071, 0, 0],
+     axis: [1, 0, 0], pose: 90, apart: [0, -0.04, 0.17], motor_apart: [0.08, 0, 0]}
+  - {name: Wrist, shape: Wrist_Pitch_Roll, motor: wrist_roll, motor_shape: Wrist_Pitch_Roll_Motor, at: [0, 0.0052, 0.1349], turn: [0.7071, -0.7071, 0, 0],
+     axis: [1, 0, 0], pose: 0, apart: [0, -0.09, 0.17], motor_apart: [0.08, 0, 0]}
+  - {name: Fixed jaw, shape: Fixed_Jaw, motor: gripper, motor_shape: Fixed_Jaw_Motor, at: [0, -0.0601, 0], turn: [0.7071, 0, 0.7071, 0],
+     axis: [0, 1, 0], pose: -90, apart: [0, -0.14, 0.17], motor_apart: [0.08, 0, 0]}
+  - {name: Moving jaw, shape: Moving_Jaw, at: [-0.0202, -0.0244, 0], turn: [0, 0, 1, 0],
+     axis: [0, 0, 1], pose: 0, apart: [0, -0.2, 0.17]}
+
+sources:
+  maker: "Feetech STS3215 product specification A/0, 10 April 2020"
+  build_guide: "SO-100 build guide, github.com/TheRobotStudio/SO-ARM100"
+  model: "MuJoCo Menagerie, trs_so_arm100, commit 71f066a, github.com/google-deepmind/mujoco_menagerie (Apache 2.0)"

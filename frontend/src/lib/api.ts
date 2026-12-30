@@ -116,6 +116,41 @@ export interface Wish {
   episode?: number
 }
 
+/** One line of the spec file. `source` is a key of the list of sources. */
+export interface Fact { name: string; value: string; about: string; source: string }
+
+/** One printed part, and the motor that sits in it. Lengths in metres; `src/rp/arms/so100.yaml` explains each value. */
+export interface Part {
+  name: string
+  shape: string
+  motor: string | null
+  motor_shape: string | null
+  at: [number, number, number]
+  turn: [number, number, number, number]
+  axis: [number, number, number]
+  pose: number
+  apart: [number, number, number]
+  motor_apart: [number, number, number]
+}
+
+export interface JointLimit {
+  number: number
+  motor: string
+  name: string
+  moves: string
+  model: number // degrees from one end to the other, like `measured`
+  measured: number | null
+  check: Check
+}
+
+export interface ArmSpecs {
+  role: Role
+  type: string
+  spec: { name: string; facts: Fact[]; sensors: Fact[]; parts: Part[]; sources: Record<string, string> }
+  calibration: Check
+  limits: JointLimit[]
+}
+
 export const ARM_NAME: Record<Role, string> = { leader: 'Leader arm', follower: 'Follower arm' }
 
 /** A short name for a line in the history. */
@@ -145,6 +180,9 @@ export const useDevices = () =>
 
 /** Asks Hugging Face over the internet, so not every second. */
 export const useStatus = () => useQuery({ queryKey: ['status'], queryFn: () => ask<Status>('/api/status'), refetchInterval: 60_000 })
+
+/** Only files, so it is read when the screen opens and when you come back to it, for example after a calibration. */
+export const useSpecs = () => useQuery({ queryKey: ['specs'], queryFn: () => ask<{ arms: ArmSpecs[] }>('/api/specs') })
 
 export const useHistory = () => useQuery({ queryKey: ['history'], queryFn: () => ask<Entry[]>('/api/history'), refetchInterval: 2000 })
 

@@ -6,7 +6,7 @@ ARMS = if programs=$$(sh scripts/port_programs.sh); then set -- -e "RP_PORT_PROG
 	docker compose run --rm "$$@" app
 
 .DEFAULT_GOAL := help
-.PHONY: help setup build prices status balance devices assign doctor calibrate teleop record replay camera camera-driver app test
+.PHONY: help setup build prices status balance devices assign doctor specs calibrate teleop record replay camera camera-driver app test
 
 help: ## List these commands
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / {printf "  make %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -38,6 +38,9 @@ assign: ## Save which arm is plugged in: make assign ROLE=leader (or follower)
 
 doctor: ## Find where a connection breaks: make doctor (or add ARM=follower, or CAMERA=exterior)
 	@$(ARMS) rp doctor $(if $(ARM),--arm $(ARM)) $(if $(CAMERA),--camera $(CAMERA)) || true
+
+specs: ## Show what the arms are made of, and how far each joint can turn
+	@$(APP) rp specs || true
 
 calibrate: ## Record the ruler of one arm: make calibrate ROLE=leader (or follower)
 	@test -n "$(ROLE)" || { echo "Add the role, for example: make calibrate ROLE=leader"; exit 1; }
