@@ -87,7 +87,7 @@ One Python core does the work. The `rp` command and the web app only show what i
 | GPU rental | SkyPilot 0.15, Nebius first | Reads GPU prices now, rents machines later. The provider is one line in `gpu/train.yaml` | Prices only |
 | Sharing | Hugging Face Hub | Home of datasets and policies | Planned, slice 7 |
 | Policy and charts | ACT, Trackio | Learn the task, and show the progress of the training | Planned, slice 8 |
-| 3D drawing | Three.js, shapes from MuJoCo Menagerie | The arm on the screen Arm specs, whole or with its parts apart | In use |
+| 3D drawing | Three.js, shapes from MuJoCo Menagerie and SO-ARM100 | The leader and the follower on the screen Arm specs: each joint moving in its range, the parts apart, and all parts seen from above | In use |
 | Simulator | MuJoCo in the browser | The 3D twin of the arm | Planned, slice 10 |
 
 ### Modules

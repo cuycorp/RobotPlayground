@@ -159,8 +159,9 @@ def specs() -> None:
         for limit in arm.limits:
             if limit.check.next_step:
                 out.print(f"  {limit.joint.name}: {limit.check.next_step}", soft_wrap=True, highlight=False)
+        out.print(f"  Made of: {', '.join(arm.spec.contents)}", soft_wrap=True, highlight=False)
     for name, spec in {arm.spec.name: arm.spec for arm in arms}.items():
-        out.print(f"\n[bold]The motors of an {name}[/bold]")
+        out.print(f"\n[bold]The servomotors of an {name}[/bold]")
         for fact in [*spec.facts, *spec.sensors]:
             out.print(f"  {fact.name:<14} {fact.value}  [dim]{fact.about}[/]", soft_wrap=True, highlight=False)
         out.print("\n[dim]Sources: " + "; ".join(spec.sources.values()) + "[/]", soft_wrap=True, highlight=False)

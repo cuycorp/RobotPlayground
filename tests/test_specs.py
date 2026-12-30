@@ -9,12 +9,12 @@ from fastapi.testclient import TestClient
 from test_devices import FOLLOWER, LEADER, block
 from test_doctor import FILES, NAMES, bench, line  # noqa: F401  (bench is a fixture)
 
-from rp import web
+from rp import specs, web
 
 # Lowest and highest number of each joint in the calibration of 22 December 2026.
 LEADER_ENDS = [(741, 2812), (367, 3136), (1264, 3472), (732, 3223), (0, 4095), (1898, 3046)]
 FOLLOWER_ENDS = [(477, 3413), (1013, 3392), (703, 2980), (704, 3265), (0, 4095), (1973, 3524)]
-MODEL = [220, 200, 190, 190, 320, 110]
+MODEL = {"leader": [220, 200, 190, 190, 320, 87], "follower": [220, 200, 190, 190, 320, 110]}  # the last one: trigger, gripper
 MEASURED = {"leader": [182, 243, 194, 219, None, 101], "follower": [258, 209, 200, 225, None, 136]}
 
 
@@ -35,7 +35,7 @@ def test_the_terminal_shows_the_limits_of_both_arms_without_opening_a_port(arms)
     assert result.exit_code == 0 and arms.read_ports == []
     for role, degrees in MEASURED.items():
         text = block(result.output, role.capitalize())
-        for name, model, measured in zip(NAMES, MODEL, degrees):
+        for name, model, measured in zip(NAMES, MODEL[role], degrees):
             row = line(text, name)
             assert f"{model}°" in row
             assert f"{measured}°" in row if measured else "○ Not measured" in row
@@ -44,7 +44,8 @@ def test_the_terminal_shows_the_limits_of_both_arms_without_opening_a_port(arms)
 def test_the_screen_has_the_same_limits_as_the_terminal(arms, tmp_path):
     for arm in on_screen(tmp_path):
         assert [limit["measured"] for limit in arm["limits"]] == MEASURED[arm["role"]]
-        assert [limit["model"] for limit in arm["limits"]] == MODEL
+        assert [limit["model"] for limit in arm["limits"]] == MODEL[arm["role"]]
+        assert all(high - low == limit["model"] for limit in arm["limits"] for low, high in [limit["ends"]])
 
 
 def test_an_arm_without_a_calibration_says_how_to_make_one(arms, tmp_path):
@@ -87,11 +88,27 @@ def test_a_type_of_arm_without_a_spec_file_is_explained(arms, tmp_path):
     assert answer.status_code == 500 and "so999" in answer.json()["detail"]
 
 
-def test_every_part_has_its_shape_and_every_motor_sits_in_one_part(arms, tmp_path):
-    spec = on_screen(tmp_path)[0]["spec"]
-    assert [part["name"] for part in spec["parts"]] == ["Base", "Shoulder", "Upper arm", "Forearm", "Wrist", "Fixed jaw", "Moving jaw"]
+@pytest.mark.parametrize("arm, ends_with", [(0, ["Handle", "Trigger"]), (1, ["Fixed jaw", "Moving jaw"])])
+def test_each_arm_has_its_own_last_parts_and_every_motor_sits_in_one_part(arms, tmp_path, arm, ends_with):
+    spec = on_screen(tmp_path)[arm]["spec"]
+    assert [part["name"] for part in spec["parts"]] == ["Base", "Shoulder", "Upper arm", "Forearm", "Wrist", *ends_with]
     assert [part["motor"] for part in spec["parts"] if part["motor"]] == NAMES
-    assert {fact["source"] for fact in spec["facts"] + spec["sensors"]} <= set(spec["sources"])
+    assert {item["source"] for item in spec["facts"] + spec["sensors"] + spec["extras"]} <= set(spec["sources"])
+
+
+def test_the_terminal_lists_what_each_arm_is_made_of(arms):
+    output = arms.run(command="specs").output
+    leader, follower = (line(block(output, role), "Made of") for role in ("Leader", "Follower"))
+    assert "Handle, Trigger, 6 servomotors, Adapter board" in leader and "jaw" not in leader
+    assert "Fixed jaw, Moving jaw, 6 servomotors" in follower and "2 x Table clamp" in follower
+
+
+def test_a_motor_that_one_arm_has_twice_is_a_mistake(arms, tmp_path, monkeypatch):
+    text = (specs.FOLDER / "so100.yaml").read_text().replace("source: cad, only: leader", "source: cad")
+    (tmp_path / "so100.yaml").write_text(text)
+    monkeypatch.setattr("rp.specs.FOLDER", tmp_path)
+    result = arms.run(command="specs")
+    assert result.exit_code == 1 and "gripper" in result.output and "arms/so100.yaml" in result.output
 
 
 @pytest.mark.parametrize("text", ["name: [", "name: SO-100"])

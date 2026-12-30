@@ -1,9 +1,10 @@
 # What an SO-100 arm is made of. Another type of arm is another file in this folder.
 # Every value names its source. The sources are at the end.
+# `only: leader` or `only: follower`: the other arm does not have it. Without `only`, both arms have it.
 name: SO-100
 
 facts:                                 # the motor: the same one in all six joints
-  - {name: Motor, value: "Feetech STS3215, the 7.4 V type", about: "Motor, gears, sensor and a small computer in one case", source: build_guide}
+  - {name: Servomotor, value: "Feetech STS3215, the 7.4 V type", about: "Motor, gears, angle sensor and a small computer in one case. It turns to the angle it is told, and holds it", source: build_guide}
   - {name: Supply, value: "5 V", about: "The motor may have up to 7.4 V. The SO-100 uses 5 V", source: build_guide}
   - {name: "Force, at 6 V", value: "16.5 kg·cm at most", about: "At 5 V a little less. For steady work the maker gives 4 kg·cm", source: maker}
   - {name: "Speed, at 6 V", value: "42 turns per minute", about: "Without load. At 5 V a little slower", source: maker}
@@ -24,7 +25,16 @@ joints:
   - {motor: elbow_flex, name: Elbow, moves: "Bends the forearm", model: [-10, 180], source: model}
   - {motor: wrist_flex, name: Wrist bend, moves: "Bends the wrist up and down", model: [-95, 95], source: model}
   - {motor: wrist_roll, name: Wrist turn, moves: "Turns the gripper", model: [-160, 160], source: model, full_turn: true}
-  - {motor: gripper, name: Gripper, moves: "Opens and closes the moving jaw", model: [-10, 100], source: model}
+  - {motor: gripper, name: Gripper, moves: "Opens and closes the moving jaw", model: [-10, 100], source: model, only: follower}
+  # Tested with the shapes of `cad`: at -7 the trigger touches the handle, at 80 it starts to touch the top of it.
+  - {motor: gripper, name: Trigger, moves: "Your finger moves it, and the gripper of the follower copies it", model: [-7, 80], source: cad, only: leader}
+
+# What one arm also needs. There is no 3D shape of these. `size` in millimetres, only if a source gives it.
+extras:
+  - {name: Adapter board, icon: board, count: 1, size: [42, 33], about: "Joins the USB cable and the power supply to the motors. The motors hang on one cable, one after the other", source: board}
+  - {name: Power supply, icon: power, count: 1, about: "Gives the motors their power. USB alone cannot move them", source: build_guide}
+  - {name: USB-C cable, icon: cable, count: 1, about: "From the adapter board to the laptop", source: build_guide}
+  - {name: Table clamp, icon: clamp, count: 2, about: "Holds the base on the table", source: build_guide}
 
 # The 3D view. Shapes, `at`, `turn` and `axis` come from the source `model`; `pose` and `apart` are our choice.
 # Each part hangs on the part above it in this list.
@@ -45,11 +55,18 @@ parts:
   - {name: Wrist, shape: Wrist_Pitch_Roll, motor: wrist_roll, motor_shape: Wrist_Pitch_Roll_Motor, at: [0, 0.0052, 0.1349], turn: [0.7071, -0.7071, 0, 0],
      axis: [1, 0, 0], pose: 0, apart: [0, -0.09, 0.17], motor_apart: [0.08, 0, 0]}
   - {name: Fixed jaw, shape: Fixed_Jaw, motor: gripper, motor_shape: Fixed_Jaw_Motor, at: [0, -0.0601, 0], turn: [0.7071, 0, 0.7071, 0],
-     axis: [0, 1, 0], pose: -90, apart: [0, -0.14, 0.17], motor_apart: [0.08, 0, 0]}
+     axis: [0, 1, 0], pose: -90, apart: [0, -0.14, 0.17], motor_apart: [0.08, 0, 0], only: follower}
   - {name: Moving jaw, shape: Moving_Jaw, at: [-0.0202, -0.0244, 0], turn: [0, 0, 1, 0],
-     axis: [0, 0, 1], pose: 0, apart: [0, -0.2, 0.17]}
+     axis: [0, 0, 1], pose: 0, apart: [0, -0.2, 0.17], only: follower}
+  # The leader has the same motor in the same place, with a handle and a trigger around it.
+  - {name: Handle, shape: Handle, motor: gripper, motor_shape: Fixed_Jaw_Motor, at: [0, -0.0601, 0], turn: [0.7071, 0, 0.7071, 0],
+     axis: [0, 1, 0], pose: -90, apart: [0, -0.14, 0.17], motor_apart: [0.08, 0, 0], only: leader}
+  - {name: Trigger, shape: Trigger, at: [-0.0202, -0.0244, 0], turn: [0, 0, 1, 0],
+     axis: [0, 0, 1], pose: 0, apart: [0, -0.2, 0.17], only: leader}
 
 sources:
   maker: "Feetech STS3215 product specification A/0, 10 April 2020"
   build_guide: "SO-100 build guide, github.com/TheRobotStudio/SO-ARM100"
   model: "MuJoCo Menagerie, trs_so_arm100, commit 71f066a, github.com/google-deepmind/mujoco_menagerie (Apache 2.0)"
+  cad: "SO-ARM100, STEP/SO100/Leader_Specific, commit 141aea7, github.com/TheRobotStudio/SO-ARM100 (Apache 2.0)"
+  board: "Waveshare Bus Servo Adapter (A), waveshare.com/wiki/Bus_Servo_Adapter_(A)"

@@ -133,12 +133,16 @@ export interface Part {
   motor_apart: [number, number, number]
 }
 
+/** Something an arm needs that has no 3D shape. `size` in millimetres. */
+export interface Extra { name: string; icon: 'board' | 'power' | 'cable' | 'clamp'; count: number; size: [number, number] | null; about: string; source: string }
+
 export interface JointLimit {
   number: number
   motor: string
   name: string
   moves: string
   model: number // degrees from one end to the other, like `measured`
+  ends: [number, number] // the two ends in the 3D model, in degrees
   measured: number | null
   check: Check
 }
@@ -146,7 +150,7 @@ export interface JointLimit {
 export interface ArmSpecs {
   role: Role
   type: string
-  spec: { name: string; facts: Fact[]; sensors: Fact[]; parts: Part[]; sources: Record<string, string> }
+  spec: { name: string; facts: Fact[]; sensors: Fact[]; parts: Part[]; extras: Extra[]; sources: Record<string, string> }
   calibration: Check
   limits: JointLimit[]
 }

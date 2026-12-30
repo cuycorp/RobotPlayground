@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import yaml
 from pydantic import Field, model_validator
@@ -42,6 +42,7 @@ class Joint(Strict):
     model: tuple[float, float]  # degrees, lowest and highest
     source: str
     full_turn: bool = False  # LeRobot does not measure this joint
+    only: Role | None = None  # None: both arms have it
 
 
 class Part(Strict):
@@ -55,6 +56,17 @@ class Part(Strict):
     pose: float
     apart: Place
     motor_apart: Place = (0, 0, 0)
+    only: Role | None = None
+
+
+class Extra(Strict):
+    """Something an arm needs that has no 3D shape."""
+    name: str
+    icon: Literal["board", "power", "cable", "clamp"]
+    count: Annotated[int, Field(ge=1)]
+    size: tuple[float, float] | None = None  # millimetres
+    about: str
+    source: str
 
 
 class Spec(Strict):
@@ -63,16 +75,32 @@ class Spec(Strict):
     sensors: list[Fact]
     joints: Annotated[list[Joint], Field(min_length=1)]
     parts: list[Part]
+    extras: list[Extra] = []
     sources: dict[str, str]
 
     @model_validator(mode="after")
     def names_exist(self) -> Spec:
-        used = {item.source for item in [*self.facts, *self.sensors, *self.joints]}
+        used = {item.source for item in [*self.facts, *self.sensors, *self.joints, *self.extras]}
         if missing := used - set(self.sources):
             raise ValueError(f"these sources are not in the list of sources: {', '.join(sorted(missing))}")
         if unknown := {p.motor for p in self.parts if p.motor} - {j.motor for j in self.joints}:
             raise ValueError(f"these motors have no joint: {', '.join(sorted(unknown))}")
+        for role in Role:
+            motors = [j.motor for j in self.joints if j.only in (None, role)]
+            if twice := {m for m in motors if motors.count(m) > 1}:
+                raise ValueError(f"the {role} has these motors twice: {', '.join(sorted(twice))}. Add `only` to each")
         return self
+
+    def of(self, role: Role) -> Spec:
+        """The spec of one arm, without what only the other arm has."""
+        return self.model_copy(update={"joints": [j for j in self.joints if j.only in (None, role)],
+                                       "parts": [p for p in self.parts if p.only in (None, role)]})
+
+    @property
+    def contents(self) -> list[str]:
+        """Everything one arm is made of, in words."""
+        return [*(p.name for p in self.parts), f"{len(self.joints)} servomotors",
+                *(e.name if e.count == 1 else f"{e.count} x {e.name}" for e in self.extras)]
 
 
 @dataclass(frozen=True)
@@ -114,7 +142,7 @@ def compare(robot: Profile) -> list[ArmSpecs]:
 
 
 def _arm(role: Role, type_of_arm: str, file: Path) -> ArmSpecs:
-    spec = load(type_of_arm)
+    spec = load(type_of_arm).of(role)
     ruler, damage = None, ""
     try:
         ruler = calibration.load(file)

@@ -1,7 +1,8 @@
 import { cn } from 'cn'
 import { Ruler, Settings } from 'lucide-react'
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { ArmView } from '@/components/ArmView'
+import { PartsOverview } from '@/components/PartsOverview'
 import { Chip, KeyValue, Loading, NextStep, Panel, ProblemBox, Tag } from '@/components/parts'
 import { Button } from '@/components/ui/button'
 import { useSpecs, type ArmSpecs as Arm, type Fact, type JointLimit, type Role } from '@/lib/api'
@@ -10,6 +11,12 @@ export function ArmSpecs() {
   const { data, error } = useSpecs()
   const [role, setRole] = useState<Role>('leader')
   const [motor, setMotor] = useState<string>()
+  const [moving, setMoving] = useState(false)
+  // Choosing a joint also shows its movement, unless the user asked the system for less movement.
+  const choose = useCallback((chosen: string) => {
+    setMotor(chosen)
+    if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) setMoving(true)
+  }, [])
   if (error) return <ProblemBox error={error} />
   if (!data) return <Loading />
   const arm = data.arms.find((a) => a.role === role)
@@ -17,11 +24,12 @@ export function ArmSpecs() {
   if (!arm || !selected) return null
   return (
     <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-2">
-      <ArmView arm={arm} selected={selected.motor} onSelect={setMotor} />
+      <ArmView arm={arm} selected={selected.motor} moving={moving} onSelect={choose} onMoving={setMoving} />
       <div className="space-y-3">
-        <Limits arm={arm} selected={selected} onSelect={setMotor} onRole={setRole} />
+        <Limits arm={arm} selected={selected} onSelect={choose} onRole={setRole} />
         <Motor arm={arm} limit={selected} />
       </div>
+      <div className="lg:col-span-2"><PartsOverview arm={arm} /></div>
       <p className="text-xs text-muted-foreground lg:col-span-2">Sources: {Object.values(arm.spec.sources).join('; ')}.</p>
     </div>
   )
@@ -66,7 +74,7 @@ function Limits({ arm, selected, onSelect, onRole }: { arm: Arm; selected: Joint
 function Motor({ arm, limit }: { arm: Arm; limit: JointLimit }) {
   const sitsIn = arm.spec.parts.find((p) => p.motor === limit.motor)?.name
   return (
-    <Panel icon={Settings} title={`Selected: motor ${limit.number}, ${limit.name.toLowerCase()}`} about={limit.moves} right={<Tag>{limit.motor}</Tag>}>
+    <Panel icon={Settings} title={`Selected: servomotor ${limit.number}, ${limit.name.toLowerCase()}`} about={limit.moves} right={<Tag>{limit.motor}</Tag>}>
       <p className="pb-2">{limit.check.evidence}</p>
       {limit.check.next_step && <div className="mb-3"><NextStep check={limit.check} /></div>}
       <div className="grid gap-x-6 sm:grid-cols-2">

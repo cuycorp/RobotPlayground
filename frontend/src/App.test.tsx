@@ -32,12 +32,13 @@ const NO_WRIST = camera('wrist', check('Camera', 'grey', 'Not installed'), null)
 const specsOf = (role: Role, degrees: number): ArmSpecs => ({
   role, type: 'so100', calibration: check('Calibration', 'green', 'Found'),
   limits: [
-    { number: 1, motor: 'shoulder_pan', name: 'Base turn', moves: 'Turns the whole arm', model: 220, measured: degrees, check: check('Base turn', 'green', 'Measured') },
-    { number: 5, motor: 'wrist_roll', name: 'Wrist turn', moves: 'Turns the gripper', model: 320, measured: null, check: check('Wrist turn', 'grey', 'Not measured') },
+    { number: 1, motor: 'shoulder_pan', name: 'Base turn', moves: 'Turns the whole arm', model: 220, ends: [-110, 110], measured: degrees, check: check('Base turn', 'green', 'Measured') },
+    { number: 5, motor: 'wrist_roll', name: 'Wrist turn', moves: 'Turns the gripper', model: 320, ends: [-160, 160], measured: null, check: check('Wrist turn', 'grey', 'Not measured') },
   ],
   spec: {
     name: 'SO-100', facts: [{ name: 'Motor', value: 'Feetech STS3215', about: 'A servo', source: 'maker' }], sensors: [{ name: 'Smallest step', value: '0.09°', about: '4096 steps', source: 'maker' }],
     parts: [{ name: 'Base', shape: 'Base', motor: 'shoulder_pan', motor_shape: 'Base_Motor', at: [0, 0, 0], turn: [1, 0, 0, 0], axis: [0, 0, 1], pose: 0, apart: [0, 0, 0], motor_apart: [0.1, 0, 0] }],
+    extras: [{ name: 'Adapter board', icon: 'board', count: 1, size: [42, 33], about: 'Joins the cables', source: 'maker' }, { name: 'Table clamp', icon: 'clamp', count: 2, size: null, about: 'Holds the base', source: 'maker' }],
     sources: { maker: 'the specification of the maker' },
   },
 })
@@ -307,11 +308,11 @@ test('a click on a joint shows its motor, also after switching the arm', async (
   open('/specs')
   const limits = await board('How far each joint can turn')
   fireEvent.click(within(limits).getByRole('button', { name: /Wrist turn/ }))
-  const chosen = await board('Selected: motor 5, wrist turn')
+  const chosen = await board('Selected: servomotor 5, wrist turn')
   within(chosen).getByText('Feetech STS3215')
   within(chosen).getByText('evidence of Wrist turn')
   press('Follower')
-  await board('Selected: motor 5, wrist turn')
+  await board('Selected: servomotor 5, wrist turn')
 })
 
 test('an arm without a calibration shows the next step', async () => {
@@ -322,6 +323,28 @@ test('an arm without a calibration shows the next step', async () => {
 
 test('without 3D drawing the screen says so and the limits still work', async () => {
   open('/specs') // this test browser has no WebGL
-  await within(await board('SO-100, 3D view')).findByText(/chrome:\/\/gpu/, {}, { timeout: 5000 })
+  await within(await board('SO-100 leader, 3D view')).findByText(/chrome:\/\/gpu/, {}, { timeout: 5000 })
   within(await board('How far each joint can turn')).getByText('182°')
+})
+
+test('a chosen joint moves until Stop, and pulling the parts apart also stops it', async () => {
+  open('/specs')
+  const view = await board('SO-100 leader, 3D view')
+  within(view).getByRole('button', { name: 'Move this joint' }) // nothing moves before a click
+  fireEvent.click(within(await board('How far each joint can turn')).getByRole('button', { name: /Wrist turn/ }))
+  within(view).getByRole('button', { name: 'Stop' })
+  within(view).getByText('Range of motion: [-160°, 160°]')
+  fireEvent.change(within(view).getByLabelText('Pull the parts apart'), { target: { value: '0.5' } })
+  within(view).getByRole('button', { name: 'Move this joint' })
+})
+
+test('all parts of the chosen arm are listed, also without 3D drawing', async () => {
+  open('/specs')
+  const parts = await board('All parts of the leader, seen from above')
+  within(parts).getByText('Servomotor')
+  within(parts).getByText('Holds servomotor 1, base turn')
+  within(parts).getByText('Joins the cables. 42 x 33 mm')
+  within(parts).getByText('2 x Table clamp')
+  press('Follower')
+  await board('All parts of the follower, seen from above')
 })

@@ -193,7 +193,7 @@ def _layers(arm: ArmNow) -> dict:
 
 
 def _specs(arm: specs.ArmSpecs) -> dict:
-    limits = [{"number": limit.number, **limit.joint.model_dump(include={"motor", "name", "moves"}), "model": limit.model,
+    limits = [{"number": limit.number, **limit.joint.model_dump(include={"motor", "name", "moves"}), "model": limit.model, "ends": limit.joint.model,
                "measured": limit.measured, "check": asdict(limit.check)} for limit in arm.limits]
     return {"role": arm.role, "type": arm.type, "spec": arm.spec.model_dump(exclude={"joints"}), "calibration": asdict(arm.calibration), "limits": limits}
 
